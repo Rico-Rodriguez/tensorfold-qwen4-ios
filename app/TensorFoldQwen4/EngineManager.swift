@@ -250,7 +250,7 @@ final class EngineManager: ObservableObject {
 
     @Published var toolsEnabled: Bool = true
     @Published var allowWebFetch: Bool = false
-    @Published var visionMaxTokens: UInt32 = 192
+    @Published var visionMaxTokens: UInt32 = 128
 
     @Published var messages: [ChatMessage] = []
     @Published var isGenerating = false
@@ -547,8 +547,9 @@ final class EngineManager: ObservableObject {
                     self.lastError = "Attached photo ignored: this model pack does not include vision-bf16.safetensors."
                     return
                 }
+                let targetSide = ImageRgbConverter.maxSideForTokens(imgMaxTok)
                 rgbPayload = await Task.detached(priority: .userInitiated) {
-                    ImageRgbConverter.toRgbBytes(uiImg, maxSide: 768)
+                    ImageRgbConverter.toRgbBytes(uiImg, maxSide: targetSide)
                 }.value
                 guard rgbPayload != nil else {
                     self.lastError = "Failed to decode attached image."
@@ -614,7 +615,19 @@ final class EngineManager: ObservableObject {
                 let imgCopy = currentImage
                 let resetFlag = currentReset
 
+                let statusBox = ProgressCallbackBox { _, _, detail in
+                    DispatchQueue.main.async {
+                        self.statusBanner = detail
+                    }
+                }
+                let sOpaque = Unmanaged.passRetained(statusBox).toOpaque()
+
                 let result: (rc: Int32, stats: TfQwen4GenStats, err: String, rawText: String, cancelled: Bool) = await workQueue.run {
+                    tf_qwen4_set_status_cb(h, cProgressCallback, sOpaque)
+                    defer {
+                        tf_qwen4_set_status_cb(h, nil, nil)
+                        Unmanaged<ProgressCallbackBox>.fromOpaque(sOpaque).release()
+                    }
                     var stats = TfQwen4GenStats()
                     var errBuf = [CChar](repeating: 0, count: 512)
                     let rc: Int32 = promptCopy.withCString { cprompt in

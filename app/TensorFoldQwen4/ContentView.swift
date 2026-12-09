@@ -117,9 +117,10 @@ struct ModelsView: View {
                         Text("6,144 MiB").tag(UInt32(6144))
                     }
                     Picker("Vision Detail Budget", selection: $engine.visionMaxTokens) {
-                        Text("128 tokens (fastest)").tag(UInt32(128))
-                        Text("192 tokens (balanced)").tag(UInt32(192))
-                        Text("256 tokens (high detail)").tag(UInt32(256))
+                        Text("64 tokens (fastest, ~256px)").tag(UInt32(64))
+                        Text("128 tokens (fast, ~384px)").tag(UInt32(128))
+                        Text("192 tokens (balanced, ~448px)").tag(UInt32(192))
+                        Text("256 tokens (high detail, ~512px)").tag(UInt32(256))
                     }
                     Toggle("OTF Q8 Decode Backbone", isOn: $engine.useQ8Backbone)
                 }
@@ -370,18 +371,54 @@ struct ChatView: View {
                 }
 
                 if let preview = attachedImage {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Image(uiImage: preview)
                             .resizable()
                             .scaledToFill()
-                            .frame(width: 52, height: 52)
+                            .frame(width: 48, height: 48)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Photo attached")
-                                .font(.caption.bold())
-                            Text(engine.modelHasVision ? "Native Metal Qwen4 Vision (\(engine.visionMaxTokens) tok)" : "Vision shard missing in pack")
-                                .font(.caption2)
-                                .foregroundStyle(engine.modelHasVision ? .green : .red)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 4) {
+                                Text("Photo (\(Int(preview.size.width))x\(Int(preview.size.height)))")
+                                    .font(.caption.bold())
+                                if !engine.modelHasVision {
+                                    Text("No vision shard")
+                                        .font(.caption2)
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                            HStack(spacing: 4) {
+                                ForEach([UInt32(64), 128, 192, 256], id: \.self) { tok in
+                                    Button("\(tok)t") {
+                                        engine.visionMaxTokens = tok
+                                    }
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(engine.visionMaxTokens == tok ? Color.blue : Color.secondary.opacity(0.2))
+                                    .foregroundStyle(engine.visionMaxTokens == tok ? .white : .primary)
+                                    .clipShape(Capsule())
+                                }
+                                Button("OCR") {
+                                    Task {
+                                        let ocr = await ImageRgbConverter.recognizeText(in: preview)
+                                        await MainActor.run {
+                                            if ocr.isEmpty {
+                                                engine.lastError = "No text detected in photo."
+                                            } else {
+                                                let prefix = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\(draft)\n\n"
+                                                draft = "\(prefix)[OCR text from photo]:\n\(ocr)"
+                                            }
+                                        }
+                                    }
+                                }
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.2))
+                                .foregroundStyle(.orange)
+                                .clipShape(Capsule())
+                            }
                         }
                         Spacer()
                         Button {
@@ -391,7 +428,7 @@ struct ChatView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.ultraThinMaterial)
                 }
@@ -526,8 +563,14 @@ struct ChatView: View {
                 guard let newItem = newItem else { return }
                 Task {
                     let downsampled: UIImage? = await Task.detached(priority: .userInitiated) {
+                        if let file = try? await newItem.loadTransferable(type: TransferableImageFile.self) {
+                            defer { try? FileManager.default.removeItem(at: file.url) }
+                            if let img = ImageRgbConverter.downsample(url: file.url, maxSide: 640) {
+                                return img
+                            }
+                        }
                         guard let data = try? await newItem.loadTransferable(type: Data.self) else { return nil }
-                        return ImageRgbConverter.downsample(data: data, maxSide: 768)
+                        return ImageRgbConverter.downsample(data: data, maxSide: 640)
                     }.value
                     await MainActor.run {
                         if let img = downsampled {

@@ -21,41 +21,24 @@ struct ToolExecutionRecord: Identifiable {
 enum ToolRuntime {
     static func systemPrompt(basePrompt: String, toolsEnabled: Bool, allowWebFetch: Bool) -> String {
         guard toolsEnabled else { return basePrompt }
-        var specs: [String] = [
-            #"{"type":"function","function":{"name":"run_javascript","description":"Execute JavaScript offline in JavaScriptCore for exact math, unit conversions, date math, JSON processing, or algorithms. Return a value or use console.log().","parameters":{"type":"object","properties":{"code":{"type":"string","description":"JavaScript code to evaluate"}},"required":["code"]}}}"#,
-            #"{"type":"function","function":{"name":"get_device_info","description":"Get the current local date, time, timezone, device model, OS version, battery level/state, and thermal state.","parameters":{"type":"object","properties":{}}}}"#,
-            #"{"type":"function","function":{"name":"read_clipboard","description":"Read the current plain text from the iOS clipboard.","parameters":{"type":"object","properties":{}}}}"#,
-            #"{"type":"function","function":{"name":"write_clipboard","description":"Copy plain text to the iOS clipboard.","parameters":{"type":"object","properties":{"text":{"type":"string","description":"Text to copy to clipboard"}},"required":["text"]}}}"#,
-            #"{"type":"function","function":{"name":"notes_list","description":"List saved local notes in the app workspace.","parameters":{"type":"object","properties":{}}}}"#,
-            #"{"type":"function","function":{"name":"notes_read","description":"Read a saved local note by filename.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"Note filename"}},"required":["name"]}}}"#,
-            #"{"type":"function","function":{"name":"notes_write","description":"Create or overwrite a local note in the app workspace.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"Note filename"},"content":{"type":"string","description":"Note text content"}},"required":["name","content"]}}}"#,
-            #"{"type":"function","function":{"name":"calendar_events","description":"List upcoming iOS Calendar events for the next N days.","parameters":{"type":"object","properties":{"days_ahead":{"type":"integer","description":"Number of days ahead (default 7, max 30)"}}}}}"#,
-            #"{"type":"function","function":{"name":"create_reminder","description":"Create a new item in the user's iOS Reminders app.","parameters":{"type":"object","properties":{"title":{"type":"string","description":"Reminder title"},"notes":{"type":"string","description":"Optional notes"}},"required":["title"]}}}"#,
-            #"{"type":"function","function":{"name":"run_shortcut","description":"Trigger an Apple Shortcut on this iPhone or iPad by name.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"Exact Apple Shortcut name"},"input":{"type":"string","description":"Optional text input"}},"required":["name"]}}}"#
+        var lines: [String] = [
+            "run_javascript(code): Run JS offline for math/date/JSON/code.",
+            "get_device_info(): Local date, time, timezone, device, battery.",
+            "read_clipboard() / write_clipboard(text): iOS clipboard.",
+            "notes_list() / notes_read(name) / notes_write(name, content): Local notes.",
+            "calendar_events(days_ahead): Upcoming Calendar events.",
+            "create_reminder(title, notes): Add iOS Reminder.",
+            "run_shortcut(name, input): Run Apple Shortcut."
         ]
         if allowWebFetch {
-            specs.append(#"{"type":"function","function":{"name":"web_fetch","description":"Fetch a public HTTP/HTTPS URL and return readable plain text (truncated to 3500 chars).","parameters":{"type":"object","properties":{"url":{"type":"string","description":"Full https:// URL to fetch"}},"required":["url"]}}}"#)
+            lines.append("web_fetch(url): Fetch public https:// page text.")
         }
         return """
         \(basePrompt)
-
-        # Tools
-
-        You may call one or more functions to assist with the user query.
-
-        You are provided with function signatures within <tools></tools> XML tags:
-        <tools>
-        \(specs.joined(separator: "\n"))
-        </tools>
-
-        If you choose to call a function, use exactly this format:
-        <tool_call>
-        <function={function-name}>
-        <parameter={parameter-name}>
-        {parameter-value}
-        </parameter>
-        </function>
-        </tool_call>
+        Tools:
+        \(lines.joined(separator: "\n"))
+        Call a tool only when needed using:
+        <tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>
         """
     }
 
