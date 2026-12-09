@@ -531,12 +531,14 @@ final class EngineManager: ObservableObject {
 
         // Convert UIImage to tight RGB bytes off the main thread inside our async Task.
         Task {
+            self.logBreadcrumb("send_begin img=\(image != nil)")
             defer {
                 UIApplication.shared.isIdleTimerDisabled = false
                 self.isGenerating = false
                 self.statusBanner = ""
                 self.activeTokenBox = nil
                 self.refreshStats()
+                self.logBreadcrumb("send_end")
             }
 
             var rgbPayload: (data: Data, width: UInt32, height: UInt32)? = nil
@@ -710,20 +712,55 @@ final class EngineManager: ObservableObject {
         }
     }
 
+    func logBreadcrumb(_ tag: String) {
+        let ts = ISO8601DateFormatter().string(from: Date())
+        let line = "[\(ts)] \(tag) | \(liveHud)\n"
+        let url = documentsURL.appendingPathComponent("last_trace.txt")
+        if let data = line.data(using: .utf8) {
+            if let fh = try? FileHandle(forWritingTo: url) {
+                _ = try? fh.seekToEnd()
+                try? fh.write(contentsOf: data)
+                try? fh.close()
+            } else {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+
     func suspendExpertCacheForUI() async {
         guard !isGenerating, let h = handle else { return }
+        logBreadcrumb("suspend_begin")
         await workQueue.run {
             tf_qwen4_suspend_cache(h)
         }
-        refreshStats()
+        await refreshStatsAsync()
+        logBreadcrumb("suspend_done")
+    }
+
+    func refreshStatsAsync() async {
+        guard let h = handle else { return }
+        let st: TfQwen4MemoryStats? = await workQueue.run {
+            var s = TfQwen4MemoryStats()
+            return tf_qwen4_stats(h, &s) == 0 ? s : nil
+        }
+        if let st = st {
+            let metalGiB = Double(st.metal_allocated_bytes) / giB
+            let availGiB = Double(st.proc_available_bytes) / giB
+            let footGiB = Double(st.phys_footprint_bytes) / giB
+            let cacheInfo = st.resident_all_experts != 0 ? "Experts: 100% resident" : "LRU \(st.expert_cache_slots_used)/\(st.expert_cache_slots_total)"
+            let ctxInfo = "ctx \(st.current_pos)/\(st.context_capacity)"
+            self.liveHud = String(format: "Metal %.2fG | Foot %.2fG | Avail %.2fG | %@ | %@", metalGiB, footGiB, availGiB, cacheInfo, ctxInfo)
+        }
     }
 
     func resumeExpertCacheAfterUI() {
         guard !isGenerating, let h = handle else { return }
+        logBreadcrumb("resume_begin")
         workQueue.async {
             _ = tf_qwen4_resume_cache(h)
             DispatchQueue.main.async {
                 self.refreshStats()
+                self.logBreadcrumb("resume_done")
             }
         }
     }

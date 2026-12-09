@@ -506,6 +506,7 @@ struct ChatView: View {
                 }
             }) {
                 CameraPicker { img in
+                    engine.logBreadcrumb("camera_captured \(Int(img.size.width))x\(Int(img.size.height))")
                     attachedImage = img
                 }
             }
@@ -524,6 +525,7 @@ struct ChatView: View {
                     }.value
                     await MainActor.run {
                         if let img = downsampled {
+                            engine.logBreadcrumb("photo_picked \(Int(img.size.width))x\(Int(img.size.height))")
                             attachedImage = img
                         } else {
                             engine.lastError = "Could not load selected photo."
