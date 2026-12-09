@@ -1,6 +1,6 @@
 # TensorFold Qwen4-35B-A3B for iOS & iPadOS (Metal 4 NAX)
 
-Universal native SwiftUI app and Zig Metal 4 NAX inference static library (`libtensorfold_qwen4_ios.a`) for running **Qwen4-35B-A3B-Abliterated-v1** locally on **M5 iPad Pro** (`iPad17,4`, 16 GB) and **iPhone 17 Pro Max** (`iPhone18,2`, 12 GB) using [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`, pinned commit `24a38380e4`).
+Universal native SwiftUI app and Zig Metal 4 NAX inference static library (`libtensorfold_qwen4_ios.a`) for running **Qwen4-35B-A3B-Abliterated-v1** locally on **M5 iPad Pro** (`iPad17,4`, 16 GB) and **iPhone 17 Pro Max** (`iPhone18,2`, 12 GB) using [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`, pinned commit `bfa9cae55b`).
 
 ## Architecture
 
@@ -24,7 +24,7 @@ Running a 35B-parameter MoE (`3B` active) with a 19 GiB Per-Layer Embedding (PLE
 
 ## Target Devices
 
-- **M5 iPad Pro 13-inch (`iPad17,4`, 16 GB unified RAM):** `applegpu_g17` (Metal 4 + NAX tensor units). Auto-sizes GPU LRU cache to hold ~2,000-4,000+ experts simultaneously depending on signing tier.
+- **M5 iPad Pro 13-inch (`iPad17,4`, 16 GB unified RAM):** `applegpu_g17g` (`Apple M5 GPU`, gen 17, Metal 4 + NAX tensor units). Verified `8/8` Qwen4 Metal 4 NAX shaders; `4.99 GiB` Personal Team ceiling auto-sizes the GPU LRU cache to ~2.6-2.8 GiB (~2,800+ cached experts) plus on-demand native Metal vision.
 - **iPhone 17 Pro Max (`iPhone18,2`, 12 GB unified RAM):** `applegpu_g18p` (`Apple A19 Pro GPU`, gen 18, Metal 4 + NAX tensor units). Verified `8/8` Qwen4 Metal 4 NAX shaders compiling in `1.59 s` on-device; runs inside the `3.29 GiB` default Personal Team ceiling with `ctx=2048`, `max_batch_rows=64`, and an auto-sized ~0.9-1.1 GiB GPU LRU expert cache (~1,000+ experts).
 
 ## Repository Layout
@@ -82,7 +82,7 @@ Then open **TensorFold Qwen4** on your iPad or iPhone -> **Models** tab -> enter
 
 ## Host C-ABI Verification (macOS M5 Ultra)
 
-Verified with `scripts/test_macos_c_api.c` against `libtensorfold_qwen4_macos.a` (`24a38380e4`, `pread_mode=1`, `context_len=4096`):
+Verified with `scripts/test_macos_c_api.c` against `libtensorfold_qwen4_macos.a` (`bfa9cae55b`, `pread_mode=1`, `context_len=4096`):
 
 - **Q4 g64 backbone + EXL3 2.5 bpw `mul1` (`30.83 GiB` pack, `1.0 GiB` LRU cache / `1,089` slots):** `3.31 GiB` peak Metal RAM (`2.10 GiB` initial footprint), `55.8%` cold hit rate, `29.5 tok/s` prefill, `16.2 tok/s` decode.
 - **Q4 g64 backbone + EXL3 2.5 bpw `mul1` (`30.83 GiB` pack, `2.0 GiB` LRU cache / `2,178` slots):** `4.33 GiB` peak Metal RAM (`2.10 GiB` initial footprint), `75.2%` cold hit rate, `17.4 tok/s` decode.
@@ -95,3 +95,16 @@ Verified with `scripts/test_macos_c_api.c` against `libtensorfold_qwen4_macos.a`
 - **GPU:** `Apple A19 Pro GPU` (`applegpu_g18p`, gen `18`), Metal 4 Queue = `YES`, NAX Tensor Units = `YES`
 - **Qwen4 Metal 4 NAX Shaders:** **`8/8` compiled** in **`1,590 ms`** (`bf16_proj` 651.6 ms, `bf16_nax` 131.7 ms, `q8_proj` 137.5 ms, `moe_exl3` 49.7 ms, `moe_exl3_nax` 285.2 ms, `qsa_flash_nax` 153.3 ms, `gdn_fast` 33.8 ms, `gdn_chunk_nax` 146.9 ms)
 - **Memory:** Physical RAM `11.42 GiB`, Metal Recommended Working Set `8.00 GiB`, Max Buffer Length `6.00 GiB`, Personal Team `os_proc_available_memory` = **`3.29 GiB`** (safe ramp reached `2.50 GiB` before 768 MiB headroom guard, zero allocation errors)
+
+### M5 iPad Pro 13-inch (`iPad17,4`, iPadOS 27.2.1, Personal Team)
+
+- **GPU:** `Apple M5 GPU` (`applegpu_g17g`, gen `17`), Metal 4 Queue = `YES`, NAX Tensor Units = `YES`
+- **Qwen4 Metal 4 NAX Shaders:** **`8/8` compiled**
+- **Memory:** Physical RAM `15.03 GiB`, Metal Recommended Working Set `10.67 GiB`, Max Buffer Length `8.00 GiB`, Personal Team `os_proc_available_memory` = **`4.99 GiB`** (safe ramp reached `4.13 GiB` / `4,224 MiB` before 768 MiB headroom guard, zero allocation errors)
+
+## Multimodal, Tools & Voice Features (v0.2)
+
+- **Camera & Photo Library (Native Metal Qwen4 Vision):** Standalone `vision-bf16.safetensors` (`0.83 GiB`, `333` tensors) runs on-demand via Qwen-VL Metal ViT + 3D M-RoPE (`tf_qwen4_generate_multimodal`). On tight `<= 4 GiB` iPhone ceilings, the engine temporarily yields the GPU LRU expert cache chunks while encoding an image and restores them immediately afterward so idle vision RAM cost is `0 GiB`.
+- **Native On-Device Tool Execution:** Parses Qwen4's native `<tool_call><function=...><parameter=...>` XML format and continues seamlessly inside the live KV cache across up to 4 tool rounds (`run_javascript` via JavaScriptCore, `get_device_info`, clipboard read/write, local notes, iOS Calendar/Reminders via EventKit, Apple Shortcuts, optional `web_fetch`).
+- **Offline Speech Input & Optional Streaming Voice Output:** On-device `SFSpeechRecognizer` + `AVAudioEngine` dictation button (with optional hands-free auto-send) and optional sentence-buffered `AVSpeechSynthesizer` voice synthesis toggle + per-message speak button.
+- **Streaming Markdown & Multi-Byte Emoji Rendering:** Incremental UTF-8 byte buffering prevents split BPE emojis (`\u{FFFD}`), and `MarkdownMessageView` renders headings, bold/italic/inline code, lists, quotes, tables, and copyable fenced code blocks natively.

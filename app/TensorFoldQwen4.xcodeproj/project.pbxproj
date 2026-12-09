@@ -10,6 +10,10 @@
 		AA0000010000000000000001 /* TensorFoldQwen4App.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* TensorFoldQwen4App.swift */; };
 		AA0000020000000000000001 /* EngineManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* EngineManager.swift */; };
 		AA0000030000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* ContentView.swift */; };
+		AA0000060000000000000001 /* VoiceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* VoiceManager.swift */; };
+		AA0000070000000000000001 /* ToolRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000090000000000000001 /* ToolRuntime.swift */; };
+		AA0000080000000000000001 /* CameraPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000100000000000000001 /* CameraPicker.swift */; };
+		AA0000090000000000000001 /* MarkdownMessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000110000000000000001 /* MarkdownMessageView.swift */; };
 		AA0000040000000000000001 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Metal.framework */; };
 		AA0000050000000000000001 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* Foundation.framework */; };
 /* End PBXBuildFile section */
@@ -18,6 +22,10 @@
 		BB0000010000000000000001 /* TensorFoldQwen4App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TensorFoldQwen4App.swift; sourceTree = "<group>"; };
 		BB0000020000000000000001 /* EngineManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineManager.swift; sourceTree = "<group>"; };
 		BB0000030000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		BB0000080000000000000001 /* VoiceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceManager.swift; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* ToolRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolRuntime.swift; sourceTree = "<group>"; };
+		BB0000100000000000000001 /* CameraPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPicker.swift; sourceTree = "<group>"; };
+		BB0000110000000000000001 /* MarkdownMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownMessageView.swift; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* BridgingHeader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BridgingHeader.h; sourceTree = "<group>"; };
 		BB0000050000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000060000000000000001 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
@@ -53,6 +61,10 @@
 				BB0000010000000000000001 /* TensorFoldQwen4App.swift */,
 				BB0000020000000000000001 /* EngineManager.swift */,
 				BB0000030000000000000001 /* ContentView.swift */,
+				BB0000080000000000000001 /* VoiceManager.swift */,
+				BB0000090000000000000001 /* ToolRuntime.swift */,
+				BB0000100000000000000001 /* CameraPicker.swift */,
+				BB0000110000000000000001 /* MarkdownMessageView.swift */,
 				BB0000040000000000000001 /* BridgingHeader.h */,
 				BB0000050000000000000001 /* Info.plist */,
 			);
@@ -136,6 +148,10 @@
 				AA0000010000000000000001 /* TensorFoldQwen4App.swift in Sources */,
 				AA0000020000000000000001 /* EngineManager.swift in Sources */,
 				AA0000030000000000000001 /* ContentView.swift in Sources */,
+				AA0000060000000000000001 /* VoiceManager.swift in Sources */,
+				AA0000070000000000000001 /* ToolRuntime.swift in Sources */,
+				AA0000080000000000000001 /* CameraPicker.swift in Sources */,
+				AA0000090000000000000001 /* MarkdownMessageView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

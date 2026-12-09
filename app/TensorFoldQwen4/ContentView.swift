@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 struct ContentView: View {
     @EnvironmentObject var engine: EngineManager
@@ -84,6 +85,7 @@ struct ProbeView: View {
 
 struct ModelsView: View {
     @EnvironmentObject var engine: EngineManager
+    @EnvironmentObject var voice: VoiceManager
 
     var body: some View {
         NavigationStack {
@@ -112,23 +114,20 @@ struct ModelsView: View {
                         Text("4,096 MiB").tag(UInt32(4096))
                         Text("6,144 MiB").tag(UInt32(6144))
                     }
+                    Picker("Vision Detail Budget", selection: $engine.visionMaxTokens) {
+                        Text("128 tokens (fastest)").tag(UInt32(128))
+                        Text("192 tokens (balanced)").tag(UInt32(192))
+                        Text("256 tokens (high detail)").tag(UInt32(256))
+                    }
                     Toggle("OTF Q8 Decode Backbone", isOn: $engine.useQ8Backbone)
                 }
 
-                Section("Download Model Pack from Mac (LAN)") {
-                    TextField("http://<mac-ip>:8765", text: $engine.downloadURLText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if engine.isDownloading {
-                        ProgressView(value: engine.downloadProgress)
-                    }
-                    if !engine.downloadStatus.isEmpty {
-                        Text(engine.downloadStatus).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Button("Download Pack") {
-                        engine.downloadPackFromLAN()
-                    }
-                    .disabled(engine.isDownloading)
+                Section("Tools & Voice") {
+                    Toggle("Enable On-Device Tools", isOn: $engine.toolsEnabled)
+                    Toggle("Allow Web Fetch Tool", isOn: $engine.allowWebFetch)
+                        .disabled(!engine.toolsEnabled)
+                    Toggle("Auto-Speak Assistant Replies", isOn: $voice.autoSpeakEnabled)
+                    Toggle("Hands-Free Auto-Send After Mic", isOn: $voice.autoSendAfterDictation)
                 }
 
                 Section("Local Models (Documents/Models)") {
@@ -139,15 +138,15 @@ struct ModelsView: View {
                         }
                     }
                     if engine.localModels.isEmpty {
-                        Text("No models found yet. Download from LAN or copy into Documents/Models via Files.")
+                        Text("No models found yet. Copy a pack into Documents/Models via devicectl or Files.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(engine.localModels) { m in
                             HStack {
-                                VStack(alignment: .leading) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(m.name).font(.headline)
-                                    Text(String(format: "%.2f GiB (%d files)", Double(m.totalBytes) / (1024*1024*1024), m.fileCount))
+                                    Text(String(format: "%.2f GiB (%d files)%@", Double(m.totalBytes) / (1024*1024*1024), m.fileCount, m.hasVisionShard ? " - Vision" : ""))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -162,6 +161,22 @@ struct ModelsView: View {
                     }
                     Button("Refresh List") { engine.refreshLocalModels() }
                 }
+
+                Section("Optional: LAN Pack Download") {
+                    TextField("http://<mac-ip>:8765", text: $engine.downloadURLText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if engine.isDownloading {
+                        ProgressView(value: engine.downloadProgress)
+                    }
+                    if !engine.downloadStatus.isEmpty {
+                        Text(engine.downloadStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Download Pack") {
+                        engine.downloadPackFromLAN()
+                    }
+                    .disabled(engine.isDownloading || engine.downloadURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
             .navigationTitle("Models")
         }
@@ -170,7 +185,13 @@ struct ModelsView: View {
 
 struct ChatView: View {
     @EnvironmentObject var engine: EngineManager
+    @EnvironmentObject var voice: VoiceManager
+
     @State private var draft = ""
+    @State private var attachedImage: UIImage?
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
+    @State private var showCamera = false
 
     var body: some View {
         NavigationStack {
@@ -178,7 +199,8 @@ struct ChatView: View {
                 if !engine.liveHud.isEmpty {
                     Text(engine.liveHud)
                         .font(.system(.caption2, design: .monospaced))
-                        .padding(6)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
                         .frame(maxWidth: .infinity)
                         .background(.ultraThinMaterial)
                 }
@@ -187,7 +209,7 @@ struct ChatView: View {
                     VStack(spacing: 10) {
                         Text("No model loaded yet")
                             .font(.headline)
-                        Text("Download the Qwen4-35B-A3B pack from your Mac in the Models tab and tap Load before sending messages.")
+                        Text("Open the Models tab and tap Load on your local Qwen4-35B-A3B pack before sending messages.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -207,10 +229,36 @@ struct ChatView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             ForEach(engine.messages) { msg in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(msg.role == "user" ? "You" : (engine.loadedModelName ?? "Qwen4"))
-                                        .font(.caption.bold())
-                                        .foregroundStyle(msg.role == "user" ? .blue : .green)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(msg.role == "user" ? "You" : (engine.loadedModelName ?? "Qwen4"))
+                                            .font(.caption.bold())
+                                            .foregroundStyle(msg.role == "user" ? .blue : .green)
+                                        Spacer()
+                                        if msg.role == "assistant", !msg.content.isEmpty {
+                                            Button {
+                                                if voice.isSpeaking {
+                                                    voice.stopSpeaking()
+                                                } else {
+                                                    voice.speakFullMessage(msg.content)
+                                                }
+                                            } label: {
+                                                Image(systemName: voice.isSpeaking ? "stop.circle" : "speaker.wave.2")
+                                                    .font(.caption)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .foregroundStyle(.secondary)
+                                        }
+                                    }
+
+                                    if let img = msg.image {
+                                        Image(uiImage: img)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(maxHeight: 200)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+
                                     if !msg.thinking.isEmpty {
                                         DisclosureGroup("Thinking (\(msg.thinking.count) chars)") {
                                             Text(msg.thinking)
@@ -219,8 +267,45 @@ struct ChatView: View {
                                                 .frame(maxWidth: .infinity, alignment: .leading)
                                         }
                                     }
-                                    Text(msg.content.isEmpty && engine.isGenerating ? "..." : msg.content)
-                                        .textSelection(.enabled)
+
+                                    if !msg.toolRecords.isEmpty {
+                                        ForEach(msg.toolRecords) { rec in
+                                            DisclosureGroup {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text("Args: \(rec.argumentsSummary)")
+                                                        .font(.system(.caption2, design: .monospaced))
+                                                        .foregroundStyle(.secondary)
+                                                    Text(rec.output)
+                                                        .font(.system(.caption2, design: .monospaced))
+                                                        .foregroundStyle(rec.isError ? .red : .primary)
+                                                        .textSelection(.enabled)
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                }
+                                                .padding(.top, 2)
+                                            } label: {
+                                                Label(
+                                                    String(format: "%@ (%.0f ms)", rec.name, rec.durationMs),
+                                                    systemImage: rec.isError ? "exclamationmark.triangle" : "wrench.and.screwdriver"
+                                                )
+                                                .font(.caption.bold())
+                                                .foregroundStyle(rec.isError ? .red : .orange)
+                                            }
+                                            .padding(6)
+                                            .background(Color.orange.opacity(0.08))
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        }
+                                    }
+
+                                    if msg.content.isEmpty && engine.isGenerating {
+                                        Text("...")
+                                            .foregroundStyle(.secondary)
+                                    } else if msg.role == "assistant" {
+                                        MarkdownMessageView(text: stripIncompleteToolCall(msg.content))
+                                    } else {
+                                        Text(msg.content)
+                                            .textSelection(.enabled)
+                                    }
+
                                     if !msg.statsLine.isEmpty {
                                         Text(msg.statsLine)
                                             .font(.system(.caption2, design: .monospaced))
@@ -242,38 +327,186 @@ struct ChatView: View {
                     }
                 }
 
-                if let err = engine.lastError {
+                if !engine.statusBanner.isEmpty {
+                    HStack(spacing: 6) {
+                        ProgressView().scaleEffect(0.75)
+                        Text(engine.statusBanner).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                if let err = engine.lastError ?? voice.voiceError {
                     Text(err).font(.caption).foregroundStyle(.red).padding(.horizontal)
                 }
 
+                if let preview = attachedImage {
+                    HStack(spacing: 10) {
+                        Image(uiImage: preview)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 52, height: 52)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Photo attached")
+                                .font(.caption.bold())
+                            Text(engine.modelHasVision ? "Native Metal Qwen4 Vision (\(engine.visionMaxTokens) tok)" : "Vision shard missing in pack")
+                                .font(.caption2)
+                                .foregroundStyle(engine.modelHasVision ? .green : .red)
+                        }
+                        Spacer()
+                        Button {
+                            attachedImage = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial)
+                }
+
                 HStack(spacing: 8) {
+                    Menu {
+                        Button {
+                            showCamera = true
+                        } label: {
+                            Label("Take Photo", systemImage: "camera")
+                        }
+                        Button {
+                            showPhotoPicker = true
+                        } label: {
+                            Label("Choose Photo", systemImage: "photo.on.rectangle")
+                        }
+                    } label: {
+                        Image(systemName: attachedImage != nil ? "camera.fill" : "plus.circle")
+                            .font(.title3)
+                            .foregroundStyle(engine.modelHasVision ? .blue : .secondary)
+                    }
+                    .disabled(engine.loadedModelName == nil || engine.isGenerating)
+
+                    Button {
+                        voice.toggleListening(
+                            onTranscript: { partial in
+                                draft = partial
+                            },
+                            onFinal: { finalText in
+                                draft = finalText
+                                if voice.autoSendAfterDictation && engine.loadedModelName != nil && !engine.isGenerating {
+                                    sendCurrentDraft()
+                                }
+                            }
+                        )
+                    } label: {
+                        Image(systemName: voice.isListening ? "mic.circle.fill" : "mic")
+                            .font(.title3)
+                            .foregroundStyle(voice.isListening ? .red : .blue)
+                    }
+                    .disabled(engine.isGenerating)
+
                     Toggle("Think", isOn: $engine.enableThinking)
                         .toggleStyle(.button)
-                        .font(.caption)
-                    TextField(engine.loadedModelName == nil ? "Load a model in Models tab..." : "Ask Qwen4-35B-A3B...", text: $draft, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .lineLimit(1...4)
+                        .font(.caption2)
+
+                    TextField(
+                        voice.isListening ? "Listening..." : (engine.loadedModelName == nil ? "Load model first..." : "Ask Qwen4..."),
+                        text: $draft,
+                        axis: .vertical
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...4)
+
                     if engine.isGenerating {
-                        Button("Stop", role: .destructive) { engine.cancelGeneration() }
-                    } else {
-                        Button("Send") {
-                            let p = draft
-                            draft = ""
-                            engine.sendPrompt(p)
+                        Button {
+                            engine.cancelGeneration()
+                            voice.stopSpeaking()
+                        } label: {
+                            Image(systemName: "stop.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(.red)
                         }
-                        .disabled(engine.loadedModelName == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    } else {
+                        Button {
+                            sendCurrentDraft()
+                        } label: {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.title2)
+                        }
+                        .disabled(engine.loadedModelName == nil || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachedImage == nil))
                     }
                 }
-                .padding()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
                 .background(.bar)
             }
-            .navigationTitle(engine.loadedModelName ?? "TensorFold Chat")
+            .navigationTitle(engine.loadedModelName == nil ? "TensorFold Chat" : "Qwen4-35B")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Clear") { engine.resetConversation() }
-                        .disabled(engine.isGenerating || engine.messages.isEmpty)
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        if voice.isSpeaking {
+                            voice.stopSpeaking()
+                        } else {
+                            voice.autoSpeakEnabled.toggle()
+                        }
+                    } label: {
+                        Image(systemName: voice.isSpeaking ? "speaker.wave.3.fill" : (voice.autoSpeakEnabled ? "speaker.wave.2.fill" : "speaker.slash"))
+                            .foregroundStyle(voice.autoSpeakEnabled || voice.isSpeaking ? .blue : .secondary)
+                    }
+                    .accessibilityLabel("Toggle Voice Output")
+
+                    Button {
+                        engine.toolsEnabled.toggle()
+                    } label: {
+                        Image(systemName: engine.toolsEnabled ? "wrench.and.screwdriver.fill" : "wrench.and.screwdriver")
+                            .foregroundStyle(engine.toolsEnabled ? .orange : .secondary)
+                    }
+                    .accessibilityLabel("Toggle Tools")
+
+                    Button("Clear") {
+                        voice.stopSpeaking()
+                        engine.resetConversation()
+                    }
+                    .disabled(engine.isGenerating || engine.messages.isEmpty)
+                }
+            }
+            .sheet(isPresented: $showCamera) {
+                CameraPicker { img in
+                    attachedImage = img
+                }
+            }
+            .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+            .onChange(of: selectedPhotoItem) { _, newItem in
+                guard let newItem = newItem else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
+                       let img = UIImage(data: data) {
+                        await MainActor.run {
+                            attachedImage = img
+                            selectedPhotoItem = nil
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private func stripIncompleteToolCall(_ raw: String) -> String {
+        var s = ToolRuntime.parseToolCalls(from: raw).cleanedText
+        if let start = s.range(of: "<tool_call>") {
+            s = String(s[..<start.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return s
+    }
+
+    private func sendCurrentDraft() {
+        if voice.isListening {
+            voice.stopListening(triggerFinal: false)
+        }
+        let prompt = draft
+        let img = attachedImage
+        draft = ""
+        attachedImage = nil
+        engine.sendPrompt(prompt, image: img, voice: voice)
     }
 }

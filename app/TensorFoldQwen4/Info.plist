@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -29,6 +29,22 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Capture photos to analyze locally on-device with Qwen4 Metal vision.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Select photos from your library to analyze locally on-device with Qwen4 Metal vision.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Dictate voice prompts locally on-device using speech recognition.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe spoken prompts into chat messages locally on-device.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Allow Qwen4 on-device tools to check upcoming calendar events when you ask.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Allow Qwen4 on-device tools to check upcoming calendar events when you ask.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Allow Qwen4 on-device tools to create reminders when you ask.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Allow Qwen4 on-device tools to create reminders when you ask.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Download local Qwen4 model packs from your Mac over Wi-Fi or USB.</string>
 	<key>UIApplicationSceneManifest</key>

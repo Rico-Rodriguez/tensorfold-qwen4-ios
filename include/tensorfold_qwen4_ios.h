@@ -76,6 +76,13 @@ typedef struct {
 } TfQwen4GenParams;
 
 typedef struct {
+    const uint8_t *rgb;
+    uint32_t width;
+    uint32_t height;
+    uint32_t max_tokens; /* 0 = default (256) */
+} TfQwen4Image;
+
+typedef struct {
     uint32_t prompt_tokens;
     uint32_t generated_tokens;
     double prefill_ms;
@@ -153,6 +160,20 @@ int tf_qwen4_generate(
     size_t err_cap
 );
 
+int tf_qwen4_generate_multimodal(
+    TfQwen4Handle *handle,
+    const TfQwen4GenParams *params,
+    const TfQwen4Image *images,
+    uint32_t image_count,
+    uint32_t reset_state,
+    TfTokenCallback token_cb,
+    void *token_ctx,
+    TfQwen4GenStats *out_stats,
+    char *err_buf,
+    size_t err_cap
+);
+
+int tf_qwen4_has_vision(TfQwen4Handle *handle);
 int tf_qwen4_reset(TfQwen4Handle *handle);
 int tf_qwen4_stats(TfQwen4Handle *handle, TfQwen4MemoryStats *out_stats);
 void tf_qwen4_close(TfQwen4Handle *handle);

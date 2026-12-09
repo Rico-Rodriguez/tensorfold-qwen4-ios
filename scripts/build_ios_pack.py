@@ -137,6 +137,30 @@ def quantize_backbone(
     return wm, sorted(set(excluded_stems))
 
 
+def export_vision_shard(src_backbone: Path, out_dir: Path) -> Dict[str, str]:
+    """Export model.visual.* weights as a standalone BF16 shard for on-demand Metal vision."""
+    vis_name = "vision-bf16.safetensors"
+    vis_path = out_dir / vis_name
+    vis_tensors: Dict[str, torch.Tensor] = {}
+    wm: Dict[str, str] = {}
+    t0 = time.time()
+    with safe_open(str(src_backbone), framework="pt", device="cpu") as f:
+        for k in sorted(f.keys()):
+            if k.startswith(("model.visual.", "vision_tower.")):
+                vis_tensors[k] = f.get_tensor(k).contiguous()
+                wm[k] = vis_name
+    if not vis_tensors:
+        print("[vision] No model.visual.* tensors found in source backbone", flush=True)
+        return {}
+    save_file(vis_tensors, str(vis_path))
+    print(
+        f"[vision] {vis_name}: {vis_path.stat().st_size / (1024**3):.3f} GiB "
+        f"({len(vis_tensors)} tensors) in {time.time() - t0:.1f}s",
+        flush=True,
+    )
+    return wm
+
+
 def link_or_copy(src: Path, dst: Path, copy_files: bool) -> None:
     if dst.exists() or dst.is_symlink():
         dst.unlink()
@@ -365,6 +389,7 @@ def main() -> None:
     ap.add_argument("--batch-experts", type=int, default=32)
     ap.add_argument("--workers", type=int, default=4, help="Parallel Metal layer quantizer workers")
     ap.add_argument("--layers", type=int, default=40, help="Number of MoE layers to process (default: 40)")
+    ap.add_argument("--include-vision", action="store_true", help="Export standalone vision-bf16.safetensors shard for on-demand Metal vision")
     ap.add_argument("--copy-ple", action="store_true", help="Copy PLE shards instead of symlinking (for standalone archive)")
     args = ap.parse_args()
 
@@ -379,6 +404,10 @@ def main() -> None:
         bits=args.backbone_bits,
         group_size=args.backbone_group_size,
     )
+
+    if args.include_vision:
+        vis_wm = export_vision_shard(src_dir / "backbone-bf16.safetensors", out_dir)
+        wm.update(vis_wm)
 
     # 2. Link or copy FP8 PLE shards and index their tensor names
     for ple_path in sorted(src_dir.glob("ple-fp8-*.safetensors")):
@@ -419,7 +448,7 @@ def main() -> None:
 
     # 5. Update config.json with mixed backbone_bits + expert_bits
     cfg = json.loads((src_dir / "config.json").read_text(encoding="utf-8"))
-    cfg["language_model_only"] = True
+    cfg["language_model_only"] = not bool(args.include_vision)
     qc = cfg.get("quantization_config") or {}
     qc["quant_method"] = "exl3"
     qc["bits"] = args.expert_bits
@@ -436,8 +465,17 @@ def main() -> None:
         cfg["text_config"].pop("mtp", None)
     (out_dir / "config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
 
-    # 6. Copy tokenizer + metadata files
-    for fname in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "generation_config.json", "abliteration_recipe.json"):
+    # 6. Copy tokenizer + metadata (+ vision processor configs if enabled)
+    copy_names = [
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "chat_template.jinja",
+        "generation_config.json",
+        "abliteration_recipe.json",
+    ]
+    if args.include_vision:
+        copy_names.extend(["preprocessor_config.json", "processor_config.json"])
+    for fname in copy_names:
         src_f = src_dir / fname
         if src_f.is_file():
             shutil.copy2(src_f, out_dir / fname)

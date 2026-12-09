@@ -54,8 +54,10 @@ struct FullProbeReceipt: Codable {
 struct ChatMessage: Identifiable {
     let id = UUID()
     let role: String
+    var image: UIImage? = nil
     var thinking: String = ""
     var content: String = ""
+    var toolRecords: [ToolExecutionRecord] = []
     var statsLine: String = ""
 }
 
@@ -65,6 +67,7 @@ struct LocalModelInfo: Identifiable {
     let path: URL
     let totalBytes: UInt64
     let fileCount: Int
+    let hasVisionShard: Bool
 }
 
 private let logger = Logger(subsystem: "org.bobclawblaw.tensorfold-qwen4", category: "Engine")
@@ -79,10 +82,78 @@ private func cStringFromTuple<T>(_ tuple: T) -> String {
 
 private let giB: Double = 1024.0 * 1024.0 * 1024.0
 
+/// Incremental UTF-8 decoder that buffers split 2/3/4-byte sequences (e.g., emojis split across BPE tokens).
+private final class Utf8StreamDecoder {
+    private var buffer = Data()
+
+    func push(_ ptr: UnsafePointer<CChar>, count: Int) -> String {
+        guard count > 0 else { return "" }
+        buffer.append(UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self), count: count)
+        let split = completeUtf8PrefixLength(buffer)
+        guard split > 0 else { return "" }
+        let chunk = buffer.prefix(split)
+        buffer.removeFirst(split)
+        return String(decoding: chunk, as: UTF8.self)
+    }
+
+    func flush() -> String {
+        guard !buffer.isEmpty else { return "" }
+        let s = String(decoding: buffer, as: UTF8.self)
+        buffer.removeAll(keepingCapacity: true)
+        return s
+    }
+
+    private func completeUtf8PrefixLength(_ data: Data) -> Int {
+        let n = data.count
+        guard n > 0 else { return 0 }
+        let scanStart = max(0, n - 4)
+        var idx = n - 1
+        while idx >= scanStart {
+            let b = data[idx]
+            if b < 0x80 {
+                return n
+            }
+            if (b & 0xC0) != 0x80 {
+                let expected: Int
+                if (b & 0xE0) == 0xC0 { expected = 2 }
+                else if (b & 0xF0) == 0xE0 { expected = 3 }
+                else if (b & 0xF8) == 0xF0 { expected = 4 }
+                else { expected = 1 }
+                let avail = n - idx
+                return avail < expected ? idx : n
+            }
+            if idx == 0 { break }
+            idx -= 1
+        }
+        return n
+    }
+}
+
 private final class TokenCallbackBox {
     var cancelled = false
+    var rawAssistantText = ""
+    private let thinkDecoder = Utf8StreamDecoder()
+    private let contentDecoder = Utf8StreamDecoder()
     let onToken: (String, Bool) -> Void
     init(_ onToken: @escaping (String, Bool) -> Void) { self.onToken = onToken }
+
+    func receive(_ bytes: UnsafePointer<CChar>, len: Int, isThink: Bool) {
+        let decoded = isThink ? thinkDecoder.push(bytes, count: len) : contentDecoder.push(bytes, count: len)
+        if !decoded.isEmpty {
+            if !isThink { rawAssistantText += decoded }
+            onToken(decoded, isThink)
+        }
+    }
+
+    func finish() {
+        let tTail = thinkDecoder.flush()
+        if !tTail.isEmpty { onToken(tTail, true) }
+        let cTail = contentDecoder.flush()
+        if !cTail.isEmpty {
+            rawAssistantText += cTail
+            onToken(cTail, false)
+        }
+    }
 }
 
 private final class ProgressCallbackBox {
@@ -95,9 +166,7 @@ private let cTokenCallback: TfTokenCallback = { bytes, len, _, isThinking, userC
     let box = Unmanaged<TokenCallbackBox>.fromOpaque(userCtx).takeUnretainedValue()
     if box.cancelled { return 1 }
     if let bytes = bytes, len > 0 {
-        let data = Data(bytes: bytes, count: len)
-        let str = String(decoding: data, as: UTF8.self)
-        box.onToken(str, isThinking != 0)
+        box.receive(bytes, len: len, isThink: isThinking != 0)
     }
     return box.cancelled ? 1 : 0
 }
@@ -133,6 +202,14 @@ private final class BigStackExecutor {
         lock.unlock()
     }
 
+    func run<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { cont in
+            self.async {
+                cont.resume(returning: work())
+            }
+        }
+    }
+
     private func runLoop() {
         while true {
             var next: (() -> Void)?
@@ -159,6 +236,7 @@ final class EngineManager: ObservableObject {
 
     @Published var localModels: [LocalModelInfo] = []
     @Published var loadedModelName: String?
+    @Published var modelHasVision = false
     @Published var isLoadingModel = false
     @Published var loadStage = ""
     @Published var loadProgress: Float = 0
@@ -170,8 +248,13 @@ final class EngineManager: ObservableObject {
     @Published var expertCacheMB: UInt32 = 0 // 0 = auto
     @Published var useQ8Backbone: Bool = false
 
+    @Published var toolsEnabled: Bool = true
+    @Published var allowWebFetch: Bool = false
+    @Published var visionMaxTokens: UInt32 = 192
+
     @Published var messages: [ChatMessage] = []
     @Published var isGenerating = false
+    @Published var statusBanner = ""
     @Published var enableThinking = false
     @Published var temperature: Float = 0.7
     @Published var maxNewTokens: UInt32 = 512
@@ -183,6 +266,7 @@ final class EngineManager: ObservableObject {
     @Published var downloadStatus = ""
 
     private var handle: OpaquePointer?
+    private var hasActiveConversation = false
     private var activeTokenBox: TokenCallbackBox?
     private let workQueue = BigStackExecutor(name: "org.bobclawblaw.tensorfold.engine", stackSize: 8 * 1024 * 1024)
 
@@ -302,15 +386,26 @@ final class EngineManager: ObservableObject {
             guard fm.fileExists(atPath: cfg.path) else { continue }
             var total: UInt64 = 0
             var count = 0
+            var hasVis = false
             if let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) {
                 for f in files {
+                    if f.lastPathComponent.hasPrefix("vision-") && f.pathExtension == "safetensors" {
+                        hasVis = true
+                    }
                     if let sz = try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize {
                         total += UInt64(sz)
                         count += 1
                     }
                 }
             }
-            found.append(LocalModelInfo(id: dir.lastPathComponent, name: dir.lastPathComponent, path: dir, totalBytes: total, fileCount: count))
+            found.append(LocalModelInfo(
+                id: dir.lastPathComponent,
+                name: dir.lastPathComponent,
+                path: dir,
+                totalBytes: total,
+                fileCount: count,
+                hasVisionShard: hasVis
+            ))
         }
         localModels = found
     }
@@ -319,6 +414,8 @@ final class EngineManager: ObservableObject {
         let old = handle
         handle = nil
         loadedModelName = nil
+        modelHasVision = false
+        hasActiveConversation = false
         if let old = old {
             workQueue.async {
                 tf_qwen4_close(old)
@@ -365,13 +462,16 @@ final class EngineManager: ObservableObject {
             }
             Unmanaged<ProgressCallbackBox>.fromOpaque(pOpaque).release()
 
+            let hasVis = (rc == 0 && newHandle != nil) ? (tf_qwen4_has_vision(newHandle) != 0) : false
             let errStr = String(cString: errBuf)
             DispatchQueue.main.async {
                 self.isLoadingModel = false
                 if rc == 0, let h = newHandle {
                     self.handle = h
                     self.loadedModelName = model.name
-                    self.loadDetail = "Loaded"
+                    self.modelHasVision = hasVis
+                    self.hasActiveConversation = false
+                    self.loadDetail = hasVis ? "Loaded (Vision Ready)" : "Loaded"
                     self.selectedTab = 2
                     self.refreshStats()
                 } else {
@@ -393,82 +493,217 @@ final class EngineManager: ObservableObject {
                 if st.resident_all_experts != 0 {
                     cacheInfo = "Experts: 100% resident"
                 } else if st.expert_cache_slots_total > 0 {
-                    cacheInfo = "LRU: \(st.expert_cache_slots_used)/\(st.expert_cache_slots_total) slots"
+                    cacheInfo = "LRU \(st.expert_cache_slots_used)/\(st.expert_cache_slots_total)"
                 } else {
                     cacheInfo = ""
                 }
+                let ctxInfo = "ctx \(st.current_pos)/\(st.context_capacity)"
                 DispatchQueue.main.async {
-                    self.liveHud = String(format: "Metal %.2f GiB | Foot %.2f GiB | Avail %.2f GiB %@", metalGiB, footGiB, availGiB, cacheInfo)
+                    self.liveHud = String(format: "Metal %.2fG | Foot %.2fG | Avail %.2fG | %@ | %@", metalGiB, footGiB, availGiB, cacheInfo, ctxInfo)
                 }
             }
         }
     }
 
-    func sendPrompt(_ text: String) {
+    func sendPrompt(_ text: String, image: UIImage? = nil, voice: VoiceManager? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isGenerating, let h = handle else { return }
+        guard (!trimmed.isEmpty || image != nil), !isGenerating, let h = handle else { return }
 
-        messages.append(ChatMessage(role: "user", content: trimmed))
+        let userPrompt = trimmed.isEmpty ? "Describe this image in detail." : trimmed
+        messages.append(ChatMessage(role: "user", image: image, content: userPrompt))
         let assistantIdx = messages.count
         messages.append(ChatMessage(role: "assistant"))
         isGenerating = true
+        statusBanner = image != nil ? "Encoding photo on Metal vision tower..." : ""
         lastError = nil
+        UIApplication.shared.isIdleTimerDisabled = true
+        voice?.beginAssistantStream()
 
-        let thinking: UInt32 = enableThinking ? 1 : 0
+        let thinking = enableThinking
         let temp = temperature
         let maxTok = maxNewTokens
+        let useTools = toolsEnabled
+        let allowWeb = allowWebFetch
+        let imgMaxTok = visionMaxTokens
+        let docsURL = documentsURL
 
-        let tbox = TokenCallbackBox { chunk, isThink in
-            DispatchQueue.main.async {
-                guard assistantIdx < self.messages.count else { return }
-                if isThink {
-                    self.messages[assistantIdx].thinking += chunk
-                } else {
-                    self.messages[assistantIdx].content += chunk
-                }
-            }
-        }
-        activeTokenBox = tbox
-        let tOpaque = Unmanaged.passRetained(tbox).toOpaque()
-
-        workQueue.async {
-            var stats = TfQwen4GenStats()
-            var errBuf = [CChar](repeating: 0, count: 512)
-            let rc: Int32 = trimmed.withCString { cprompt in
-                var gp = TfQwen4GenParams(
-                    prompt: cprompt,
-                    system_prompt: nil,
-                    max_new_tokens: maxTok,
-                    temperature: temp,
-                    top_p: 0.9,
-                    top_k: 20,
-                    presence_penalty: 0.0,
-                    enable_thinking: thinking,
-                    raw_prompt: 0,
-                    seed: UInt64.random(in: 1...UInt64.max)
-                )
-                return tf_qwen4_generate(h, &gp, cTokenCallback, tOpaque, &stats, &errBuf, errBuf.count)
-            }
-            Unmanaged<TokenCallbackBox>.fromOpaque(tOpaque).release()
-            let errStr = String(cString: errBuf)
-
-            DispatchQueue.main.async {
+        // Convert UIImage to tight RGB bytes off the main thread inside our async Task.
+        Task {
+            defer {
+                UIApplication.shared.isIdleTimerDisabled = false
                 self.isGenerating = false
+                self.statusBanner = ""
                 self.activeTokenBox = nil
-                if rc != 0 {
-                    self.lastError = "Generate failed (\(rc)): \(errStr)"
-                } else if assistantIdx < self.messages.count {
-                    let totalExp = stats.expert_cache_hits + stats.expert_cache_misses
-                    let hitPct = totalExp > 0 ? (100.0 * Double(stats.expert_cache_hits) / Double(totalExp)) : 100.0
-                    self.messages[assistantIdx].statsLine = String(
-                        format: "Prefill %u tok (%.1f tok/s) | Decode %u tok (%.1f tok/s) | Cache %.1f%% hit (%.0f ms IO) | Metal %.2f GiB",
-                        stats.prompt_tokens, stats.prefill_tok_s,
-                        stats.generated_tokens, stats.decode_tok_s,
-                        hitPct, stats.expert_io_ms,
-                        Double(stats.metal_allocated_bytes) / giB
-                    )
-                }
                 self.refreshStats()
+            }
+
+            var rgbPayload: (data: Data, width: UInt32, height: UInt32)? = nil
+            if let uiImg = image {
+                if !self.modelHasVision {
+                    self.lastError = "Attached photo ignored: this model pack does not include vision-bf16.safetensors."
+                    return
+                }
+                rgbPayload = await Task.detached(priority: .userInitiated) {
+                    ImageRgbConverter.toRgbBytes(uiImg, maxSide: 768)
+                }.value
+                guard rgbPayload != nil else {
+                    self.lastError = "Failed to decode attached image."
+                    return
+                }
+            }
+
+            let thinkOpen = thinking ? "<think>\n" : "<think>\n\n</think>\n\n"
+            let mediaTag = (rgbPayload != nil) ? "<|vision_start|><|image_pad|><|vision_end|>" : ""
+            let isFirstTurn = !self.hasActiveConversation
+
+            var turnPrompt: String
+            if isFirstTurn {
+                let sys = ToolRuntime.systemPrompt(
+                    basePrompt: "You are Qwen4, a helpful local multimodal AI assistant running natively on Apple Silicon. Be concise, accurate, and natural.",
+                    toolsEnabled: useTools,
+                    allowWebFetch: allowWeb
+                )
+                turnPrompt = "<|im_start|>system\n\(sys)<|im_end|>\n<|im_start|>user\n\(mediaTag)\(userPrompt)<|im_end|>\n<|im_start|>assistant\n\(thinkOpen)"
+            } else {
+                turnPrompt = "<|im_end|>\n<|im_start|>user\n\(mediaTag)\(userPrompt)<|im_end|>\n<|im_start|>assistant\n\(thinkOpen)"
+            }
+
+            var currentReset: UInt32 = isFirstTurn ? 1 : 0
+            var currentImage = rgbPayload
+            let maxToolRounds = 4
+
+            var aggPromptTok: UInt32 = 0
+            var aggGenTok: UInt32 = 0
+            var aggPrefillMs: Double = 0
+            var aggDecodeMs: Double = 0
+            var aggHits: UInt64 = 0
+            var aggMisses: UInt64 = 0
+            var aggIoMs: Double = 0
+            var finalMetalBytes: UInt64 = 0
+
+            for round in 0...maxToolRounds {
+                let isToolFollowup = (round > 0)
+                if isToolFollowup {
+                    self.statusBanner = "Continuing after tool result..."
+                } else if currentImage == nil {
+                    self.statusBanner = ""
+                }
+
+                let tbox = TokenCallbackBox { chunk, isThink in
+                    DispatchQueue.main.async {
+                        guard assistantIdx < self.messages.count else { return }
+                        if self.statusBanner.hasPrefix("Encoding") {
+                            self.statusBanner = ""
+                        }
+                        if isThink {
+                            self.messages[assistantIdx].thinking += chunk
+                        } else {
+                            self.messages[assistantIdx].content += chunk
+                            voice?.feedStreamedText(chunk)
+                        }
+                    }
+                }
+                self.activeTokenBox = tbox
+                let tOpaque = Unmanaged.passRetained(tbox).toOpaque()
+
+                let promptCopy = turnPrompt
+                let imgCopy = currentImage
+                let resetFlag = currentReset
+
+                let result: (rc: Int32, stats: TfQwen4GenStats, err: String, rawText: String, cancelled: Bool) = await workQueue.run {
+                    var stats = TfQwen4GenStats()
+                    var errBuf = [CChar](repeating: 0, count: 512)
+                    let rc: Int32 = promptCopy.withCString { cprompt in
+                        var gp = TfQwen4GenParams(
+                            prompt: cprompt,
+                            system_prompt: nil,
+                            max_new_tokens: maxTok,
+                            temperature: temp,
+                            top_p: 0.9,
+                            top_k: 20,
+                            presence_penalty: 0.0,
+                            enable_thinking: thinking ? 1 : 0,
+                            raw_prompt: 1,
+                            seed: UInt64.random(in: 1...UInt64.max)
+                        )
+                        if let ic = imgCopy {
+                            return ic.data.withUnsafeBytes { rawBuf in
+                                let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
+                                var tfImg = TfQwen4Image(rgb: ptr, width: ic.width, height: ic.height, max_tokens: imgMaxTok)
+                                return tf_qwen4_generate_multimodal(h, &gp, &tfImg, 1, resetFlag, cTokenCallback, tOpaque, &stats, &errBuf, errBuf.count)
+                            }
+                        } else {
+                            return tf_qwen4_generate_multimodal(h, &gp, nil, 0, resetFlag, cTokenCallback, tOpaque, &stats, &errBuf, errBuf.count)
+                        }
+                    }
+                    tbox.finish()
+                    let raw = tbox.rawAssistantText
+                    let cancelled = tbox.cancelled
+                    Unmanaged<TokenCallbackBox>.fromOpaque(tOpaque).release()
+                    return (rc, stats, String(cString: errBuf), raw, cancelled)
+                }
+
+                if result.rc != 0 {
+                    self.lastError = "Generate failed (\(result.rc)): \(result.err)"
+                    break
+                }
+
+                self.hasActiveConversation = true
+                currentReset = 0
+                currentImage = nil
+
+                aggPromptTok += result.stats.prompt_tokens
+                aggGenTok += result.stats.generated_tokens
+                aggPrefillMs += result.stats.prefill_ms
+                aggDecodeMs += result.stats.decode_ms
+                aggHits += result.stats.expert_cache_hits
+                aggMisses += result.stats.expert_cache_misses
+                aggIoMs += result.stats.expert_io_ms
+                finalMetalBytes = result.stats.metal_allocated_bytes
+
+                if result.cancelled || !useTools || round == maxToolRounds {
+                    break
+                }
+
+                let parsed = ToolRuntime.parseToolCalls(from: result.rawText)
+                if parsed.calls.isEmpty {
+                    break
+                }
+
+                // Replace raw <tool_call> XML in UI bubble with clean visible text + Tool cards.
+                if assistantIdx < self.messages.count {
+                    let fullCleaned = ToolRuntime.parseToolCalls(from: self.messages[assistantIdx].content).cleanedText
+                    self.messages[assistantIdx].content = fullCleaned
+                }
+
+                var toolResponseBlocks: [String] = []
+                for call in parsed.calls {
+                    self.statusBanner = "Running tool: \(call.name)..."
+                    let rec = await ToolRuntime.execute(call, allowWebFetch: allowWeb, documentsURL: docsURL)
+                    if assistantIdx < self.messages.count {
+                        self.messages[assistantIdx].toolRecords.append(rec)
+                    }
+                    toolResponseBlocks.append("<tool_response>\n[\(rec.name)]\n\(rec.output)\n</tool_response>")
+                }
+
+                let toolPayload = toolResponseBlocks.joined(separator: "\n")
+                turnPrompt = "<|im_end|>\n<|im_start|>tool\n\(toolPayload)\n<|im_end|>\n<|im_start|>assistant\n\(thinkOpen)"
+            }
+
+            voice?.flushStreamedSpeech()
+
+            if assistantIdx < self.messages.count, aggGenTok > 0 {
+                let prefillTokS = aggPrefillMs > 0 ? Double(aggPromptTok) / (aggPrefillMs / 1000.0) : 0
+                let decodeTokS = aggDecodeMs > 0 ? Double(aggGenTok) / (aggDecodeMs / 1000.0) : 0
+                let totalExp = aggHits + aggMisses
+                let hitPct = totalExp > 0 ? (100.0 * Double(aggHits) / Double(totalExp)) : 100.0
+                self.messages[assistantIdx].statsLine = String(
+                    format: "Prefill %u tok (%.1f tok/s) | Decode %u tok (%.1f tok/s) | Cache %.1f%% hit (%.0f ms IO) | Metal %.2f GiB",
+                    aggPromptTok, prefillTokS,
+                    aggGenTok, decodeTokS,
+                    hitPct, aggIoMs,
+                    Double(finalMetalBytes) / giB
+                )
             }
         }
     }
@@ -481,11 +716,13 @@ final class EngineManager: ObservableObject {
         guard !isGenerating else { return }
         messages.removeAll()
         lastError = nil
+        hasActiveConversation = false
         if let h = handle {
             workQueue.async {
                 _ = tf_qwen4_reset(h)
             }
         }
+        refreshStats()
     }
 
     func downloadPackFromLAN() {
