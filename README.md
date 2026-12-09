@@ -1,16 +1,16 @@
 # TensorFold Qwen4-35B-A3B for iOS & iPadOS (Metal 4 NAX)
 
-Universal native SwiftUI app and Zig Metal 4 NAX inference static library (`libtensorfold_qwen4_ios.a`) for running **Qwen4-35B-A3B-Abliterated-v1** (text, native Metal vision, on-device tool calling, offline mic dictation, and optional voice synthesis) locally on **M5 iPad Pro** (`iPad17,4`, 16 GB) and **iPhone 17 Pro Max** (`iPhone18,2`, 12 GB) using [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`, pinned commit `77a76c19a2`).
+Universal native SwiftUI app and Zig Metal 4 NAX inference static library (`libtensorfold_qwen4_ios.a`) for running **Qwen4-35B-A3B-Abliterated-v1** (text, native Metal vision, on-device tool calling, offline mic dictation, and optional voice synthesis) locally on **M5 iPad Pro** (`iPad17,4`, 16 GB) and **iPhone 17 Pro Max** (`iPhone18,2`, 12 GB) using [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`, pinned commit `c1cf22e70c`).
 
 - **Prebuilt Mobile Weights (`31.66 GiB`, 57 files, includes Metal Vision):** [BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS](https://huggingface.co/BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS) (1-tap streaming HTTP Range-resumable download directly inside the iOS app -> **Models** tab)
-- **Prebuilt `libtensorfold_qwen4_ios.a` (`6.6 MB`):** Attached to [GitHub Releases (`v0.2.0`)](https://github.com/BobClawblaw/tensorfold-qwen4-ios/releases/tag/v0.2.0) (fetch with `./scripts/fetch_ios_lib.sh` so you do not need to install Zig to open Xcode and run)
+- **Prebuilt `libtensorfold_qwen4_ios.a` (`6.7 MB`):** Attached to [GitHub Releases (`v0.2.0`)](https://github.com/BobClawblaw/tensorfold-qwen4-ios/releases/tag/v0.2.0) (fetch with `./scripts/fetch_ios_lib.sh` so you do not need to install Zig to open Xcode and run)
 
 ## Architecture
 
 Running a 35B-parameter MoE (`3B` active) with a 19 GiB Per-Layer Embedding (PLE) table inside iOS / iPadOS Jetsam memory and virtual-address limits requires four engine adaptations built into TensorFold's `feat/qwen4-ios-metal4` branch:
 
 1. **Zero-VA `pread()` Checkpoint I/O:** Reads the 19.07 GiB FP8 E4M3 PLE n-gram table and 0.95 GiB `embed_tokens` directly by file descriptor + offset (~2-6 KB per token) without `mmap()`ing 20+ GiB of virtual address space.
-2. **Mixed-Precision Text Backbone (MLX Q4 / Q8 g64) + EXL3 Routed Experts:** Trims vision and MTP heads and quantizes the 4.32 GiB BF16 text backbone (`GDN`, `HC`, `QSA`, shared expert, `lm_head`) to `1.25 GiB` (Q4 g64) or `~2.20 GiB` (Q8 g64), keeping `embed_tokens`, `mlp.gate`, and `mlp.shared_expert_gate` in BF16.
+2. **Mixed-Precision Text Backbone (MLX Q4 / Q8 g64) + Metal 4 NAX Kernels:** Trims vision and MTP heads and quantizes the 4.32 GiB BF16 text backbone (`GDN`, `HC`, `QSA`, shared expert, `lm_head`) to `1.25 GiB` (Q4 g64) or `~2.20 GiB` (Q8 g64), keeping `embed_tokens`, `mlp.gate`, and `mlp.shared_expert_gate` in BF16. Runs vectorized 2-col/simdgroup Q4 GEMV (`r1` / `wide`), native Metal 4 NAX `uint4b_format` Q4 prefill GEMM (`nax32` / `nax64`, zero dequant), and coalesced 32-bit Metal 4 NAX `2.5 bpw` `mul1` EXL3 MoE kernels (`m1` / `m8` / `m16` / `p32` / `p64` + fused prefill gate/up).
 3. **Budget-Aware GPU LRU Expert Cache:** Automatically sizes a fixed Metal shared-buffer pool from `os_proc_available_memory()` and `recommendedMaxWorkingSetSize` after subtracting exact backbone, KV cache, and scratch footprints. Hot EXL3 experts stay resident in GPU memory while cold misses stream per-layer from NVMe via `pread()`. Runs under default Apple Personal Team Jetsam limits and scales automatically up to 100% resident if signed with `increased-memory-limit`.
 4. **Native `aarch64-ios` Static Library + Universal SwiftUI App:** Compiles TensorFold's Zig Metal 4 engine and native tokenizer into `libtensorfold_qwen4_ios.a`, linked into a Universal iPhone + iPad SwiftUI app (`TARGETED_DEVICE_FAMILY = "1,2"`) with live Metal 4 / Jetsam / NVMe diagnostics, LAN pack download, and streaming chat telemetry.
 
@@ -93,11 +93,13 @@ python3 scripts/push_pack_devicectl.py \
 
 ## Host C-ABI Verification (macOS M5 Ultra)
 
-Verified with `scripts/test_macos_c_api.c` against `libtensorfold_qwen4_macos.a` (`77a76c19a2`, `pread_mode=1`, `context_len=4096`):
+Verified against `libtensorfold_qwen4_macos.a` (`c1cf22e70c`, `pread_mode=1`, `context_len=2048`, `max_batch_rows=128`, Q4 g64 backbone + EXL3 2.5 bpw `mul1` `31.66 GiB` pack):
 
-- **Q4 g64 backbone + EXL3 2.5 bpw `mul1` (`30.83 GiB` pack, `1.0 GiB` LRU cache / `1,089` slots):** `3.31 GiB` peak Metal RAM (`2.10 GiB` initial footprint), `55.8%` cold hit rate, `29.5 tok/s` prefill, `16.2 tok/s` decode.
-- **Q4 g64 backbone + EXL3 2.5 bpw `mul1` (`30.83 GiB` pack, `2.0 GiB` LRU cache / `2,178` slots):** `4.33 GiB` peak Metal RAM (`2.10 GiB` initial footprint), `75.2%` cold hit rate, `17.4 tok/s` decode.
-- **Q4 g64 backbone + EXL3 4.0 bpw `mul1` (`36.45 GiB` pack, `2.0 GiB` LRU cache / `1,365` slots):** `4.32 GiB` peak Metal RAM, `66.2%` cold hit rate, `18.0 tok/s` decode.
+- **2.5 GiB LRU Cache (`2,640` slots, matching M5 iPad Pro budget):**
+  - Short prompt (`34` tok, warm): **`203.6 tok/s` prefill** (up from `54.1 tok/s`, **3.76x faster**), **`57.7 tok/s` decode** (up from `21.2 tok/s`, **2.72x faster**).
+  - Medium prompt (`201` tok): **`406.3 tok/s` prefill** (up from `52.8 tok/s`, **7.70x faster**), **`55.1 tok/s` decode** (up from `20.9 tok/s`, **2.64x faster**).
+- **Full-Resident GPU Compute (`cache_mb=0`, zero NVMe misses):** **`753.2 tok/s` prefill** (`201` tok) and **`131.3 tok/s` decode** (`7.6 ms/tok`).
+- **Numerical Parity:** Direct Metal 4 GPU parity tests against the scalar reference confirmed `99.98%` bit-exact BF16 (`<= 1` BF16 ULP) across `r1`, `fast`, `wide`, `nax32`, and `nax64` Q4 kernels, and `99.7%` bit-exact FP16 (`<= 1` ULP) across all `2.5 bpw` EXL3 NAX modes (`m1`, `m8`, `m16`, `p32`, `p64`).
 
 ## On-Device Hardware Probe (Live Measurements)
 

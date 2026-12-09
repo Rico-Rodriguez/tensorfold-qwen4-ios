@@ -749,6 +749,17 @@ final class EngineManager: ObservableObject {
 
     func suspendExpertCacheForUI() async {
         guard !isGenerating, let h = handle else { return }
+        let shouldSuspend: Bool = await workQueue.run {
+            var st = TfQwen4MemoryStats()
+            if tf_qwen4_stats(h, &st) == 0 && st.proc_available_bytes >= 500 * 1024 * 1024 {
+                return false
+            }
+            return true
+        }
+        guard shouldSuspend else {
+            logBreadcrumb("suspend_skipped_headroom_ok")
+            return
+        }
         logBreadcrumb("suspend_begin")
         await workQueue.run {
             tf_qwen4_suspend_cache(h)
