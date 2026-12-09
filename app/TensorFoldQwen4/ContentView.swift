@@ -214,6 +214,12 @@ struct ModelsView: View {
     }
 }
 
+private struct ChatScrollMetrics: Equatable {
+    let contentHeight: CGFloat
+    let visibleHeight: CGFloat
+    let distanceFromBottom: CGFloat
+}
+
 struct ChatView: View {
     @EnvironmentObject var engine: EngineManager
     @EnvironmentObject var voice: VoiceManager
@@ -224,6 +230,13 @@ struct ChatView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showPhotoPicker = false
     @State private var showCamera = false
+    @State private var isPinnedToBottom = true
+    @State private var isUserScrolling = false
+
+    private var streamingScrollKey: Int {
+        guard let last = engine.messages.last else { return 0 }
+        return last.content.count + last.thinking.count + last.toolRecords.count * 1024 + last.statsLine.count
+    }
 
     var body: some View {
         NavigationStack {
@@ -259,7 +272,7 @@ struct ChatView: View {
 
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 12) {
                             ForEach(engine.messages) { msg in
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
@@ -350,12 +363,63 @@ struct ChatView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                                 .id(msg.id)
                             }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("chat-bottom")
                         }
                         .padding()
                     }
                     .scrollDismissesKeyboard(.interactively)
+                    .onScrollPhaseChange { _, newPhase in
+                        isUserScrolling = (newPhase == .interacting || newPhase == .decelerating)
+                    }
+                    .onScrollGeometryChange(for: ChatScrollMetrics.self) { geo in
+                        let distance = max(0, geo.contentSize.height - geo.visibleRect.maxY)
+                        return ChatScrollMetrics(
+                            contentHeight: geo.contentSize.height.rounded(),
+                            visibleHeight: geo.visibleRect.height.rounded(),
+                            distanceFromBottom: distance.rounded()
+                        )
+                    } action: { oldValue, newValue in
+                        if isUserScrolling {
+                            if newValue.distanceFromBottom > 32 {
+                                isPinnedToBottom = false
+                            } else if newValue.distanceFromBottom <= 24 {
+                                isPinnedToBottom = true
+                            }
+                            return
+                        }
+                        if isPinnedToBottom && (newValue.contentHeight > oldValue.contentHeight || newValue.visibleHeight < oldValue.visibleHeight) {
+                            proxy.scrollTo("chat-bottom", anchor: .bottom)
+                        }
+                    }
                     .onChange(of: engine.messages.count) { _, _ in
-                        if let last = engine.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                        isPinnedToBottom = true
+                        proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    }
+                    .onChange(of: streamingScrollKey) { _, _ in
+                        if isPinnedToBottom && !isUserScrolling {
+                            proxy.scrollTo("chat-bottom", anchor: .bottom)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if !isPinnedToBottom && !engine.messages.isEmpty {
+                            Button {
+                                isPinnedToBottom = true
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.title2)
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, .blue)
+                                    .shadow(radius: 3)
+                            }
+                            .padding(.trailing, 14)
+                            .padding(.bottom, 10)
+                            .accessibilityLabel("Scroll to bottom")
+                        }
                     }
                 }
 
@@ -636,6 +700,7 @@ struct ChatView: View {
         if voice.isListening {
             voice.stopListening(triggerFinal: false)
         }
+        isPinnedToBottom = true
         let prompt = draft
         let img = attachedImage
         draft = ""
