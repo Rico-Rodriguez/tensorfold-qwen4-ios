@@ -260,6 +260,7 @@ final class EngineManager: ObservableObject {
     @Published var maxNewTokens: UInt32 = 512
     @Published var liveHud = ""
 
+    @Published var hfRepoId = "BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS"
     @Published var downloadURLText = ""
     @Published var isDownloading = false
     @Published var downloadProgress: Double = 0
@@ -268,6 +269,7 @@ final class EngineManager: ObservableObject {
     private var handle: OpaquePointer?
     private var hasActiveConversation = false
     private var activeTokenBox: TokenCallbackBox?
+    private var activeDownloadTask: Task<Void, Never>?
     private let workQueue = BigStackExecutor(name: "org.bobclawblaw.tensorfold.engine", stackSize: 8 * 1024 * 1024)
 
     var documentsURL: URL {
@@ -723,6 +725,142 @@ final class EngineManager: ObservableObject {
             }
         }
         refreshStats()
+    }
+
+    func cancelDownload() {
+        activeDownloadTask?.cancel()
+        activeDownloadTask = nil
+        isDownloading = false
+        downloadStatus = "Download cancelled (partial files kept for resume)"
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    func downloadPackFromHuggingFace() {
+        guard !isDownloading else { return }
+        let repo = hfRepoId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !repo.isEmpty, repo.contains("/") else {
+            lastError = "Enter a valid Hugging Face repo id (e.g. BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS)"
+            return
+        }
+        guard let apiURL = URL(string: "https://huggingface.co/api/models/\(repo)?blobs=true") else {
+            lastError = "Invalid Hugging Face repo id"
+            return
+        }
+        isDownloading = true
+        downloadProgress = 0
+        downloadStatus = "Fetching file list from Hugging Face..."
+        lastError = nil
+        UIApplication.shared.isIdleTimerDisabled = true
+
+        let folderName = repo.split(separator: "/").last.map(String.init) ?? "Qwen4-iOS"
+        let rootURL = modelsRootURL
+
+        activeDownloadTask = Task.detached {
+            defer {
+                Task { @MainActor in
+                    UIApplication.shared.isIdleTimerDisabled = false
+                    self.activeDownloadTask = nil
+                }
+            }
+            let cfg = URLSessionConfiguration.default
+            cfg.timeoutIntervalForRequest = 300
+            cfg.timeoutIntervalForResource = 14400
+            cfg.waitsForConnectivity = true
+            let session = URLSession(configuration: cfg)
+            defer { session.finishTasksAndInvalidate() }
+
+            do {
+                let (data, resp) = try await session.data(from: apiURL)
+                guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+                    throw NSError(domain: "HF", code: 1, userInfo: [NSLocalizedDescriptionKey: "Hugging Face API returned error for \(repo)"])
+                }
+                struct HfSibling: Decodable {
+                    let rfilename: String
+                    let size: UInt64?
+                }
+                struct HfModelInfo: Decodable {
+                    let siblings: [HfSibling]
+                }
+                let info = try JSONDecoder().decode(HfModelInfo.self, from: data)
+                let wanted = info.siblings
+                    .filter { s in
+                        let n = s.rfilename
+                        return !n.contains("/") && !n.hasPrefix(".") && n != "README.md" && n != ".gitattributes"
+                    }
+                    .sorted { a, b in
+                        if (a.rfilename == "config.json") != (b.rfilename == "config.json") {
+                            return a.rfilename != "config.json"
+                        }
+                        return (a.size ?? 0) < (b.size ?? 0)
+                    }
+                guard !wanted.isEmpty else {
+                    throw NSError(domain: "HF", code: 2, userInfo: [NSLocalizedDescriptionKey: "No model files found in \(repo)"])
+                }
+
+                let destDir = rootURL.appendingPathComponent(folderName, isDirectory: true)
+                try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+                let totalBytes = max(UInt64(1), wanted.reduce(UInt64(0)) { $0 + ($1.size ?? 0) })
+                var doneBytes: UInt64 = 0
+
+                for (idx, item) in wanted.enumerated() {
+                    try Task.checkCancellation()
+                    let target = destDir.appendingPathComponent(item.rfilename)
+                    let expected = item.size ?? 0
+                    if expected > 0,
+                       let attrs = try? FileManager.default.attributesOfItem(atPath: target.path),
+                       let existing = attrs[.size] as? UInt64, existing == expected {
+                        doneBytes += expected
+                        await MainActor.run {
+                            self.downloadProgress = Double(doneBytes) / Double(totalBytes)
+                            self.downloadStatus = "Skipped existing \(item.rfilename) (\(idx + 1)/\(wanted.count))"
+                        }
+                        continue
+                    }
+
+                    let sizeMB = Double(expected) / (1024.0 * 1024.0)
+                    await MainActor.run {
+                        self.downloadStatus = String(format: "Downloading %@ (%.0f MB, %d/%d)...", item.rfilename, sizeMB, idx + 1, wanted.count)
+                    }
+                    let encoded = item.rfilename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.rfilename
+                    let fileURL = URL(string: "https://huggingface.co/\(repo)/resolve/main/\(encoded)")!
+                    let (tmpURL, fResp) = try await session.download(from: fileURL)
+                    guard let fHttp = fResp as? HTTPURLResponse, (200..<400).contains(fHttp.statusCode) else {
+                        throw NSError(domain: "HF", code: 3, userInfo: [NSLocalizedDescriptionKey: "HTTP error downloading \(item.rfilename)"])
+                    }
+                    if FileManager.default.fileExists(atPath: target.path) {
+                        try FileManager.default.removeItem(at: target)
+                    }
+                    try FileManager.default.moveItem(at: tmpURL, to: target)
+                    let actual = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? UInt64) ?? expected
+                    doneBytes += actual
+                    let doneGiB = Double(doneBytes) / giB
+                    let totGiB = Double(totalBytes) / giB
+                    await MainActor.run {
+                        self.downloadProgress = min(1.0, Double(doneBytes) / Double(totalBytes))
+                        self.downloadStatus = String(format: "Downloaded %.2f / %.2f GiB (%d/%d files)", doneGiB, totGiB, idx + 1, wanted.count)
+                    }
+                }
+
+                await MainActor.run {
+                    self.isDownloading = false
+                    self.downloadProgress = 1.0
+                    self.downloadStatus = "Downloaded \(folderName) (\(String(format: "%.2f GiB", Double(doneBytes) / giB)))"
+                    self.refreshLocalModels()
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    self.isDownloading = false
+                    self.downloadStatus = "Download cancelled (resume any time)"
+                }
+            } catch {
+                await MainActor.run {
+                    self.isDownloading = false
+                    self.lastError = "Hugging Face download failed: \(error.localizedDescription)"
+                    self.downloadStatus = "Failed (tap Download to resume)"
+                }
+            }
+        }
     }
 
     func downloadPackFromLAN() {

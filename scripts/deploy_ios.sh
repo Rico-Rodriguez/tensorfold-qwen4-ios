@@ -13,8 +13,13 @@ if [[ -z "$DEVICE_ID" ]]; then
 fi
 
 if [[ ! -f "$ROOT_DIR/build/ios-lib/libtensorfold_qwen4_ios.a" ]]; then
-  echo "[deploy_ios] libtensorfold_qwen4_ios.a missing; running scripts/build_ios_lib.sh..."
-  "$ROOT_DIR/scripts/build_ios_lib.sh"
+  if [[ -d "${TF_ENGINE_DIR:-$(cd "$ROOT_DIR/.." && pwd)/TensorFold-ios-engine}" ]]; then
+    echo "[deploy_ios] libtensorfold_qwen4_ios.a missing; running scripts/build_ios_lib.sh..."
+    "$ROOT_DIR/scripts/build_ios_lib.sh"
+  else
+    echo "[deploy_ios] libtensorfold_qwen4_ios.a missing; downloading prebuilt release via scripts/fetch_ios_lib.sh..."
+    "$ROOT_DIR/scripts/fetch_ios_lib.sh"
+  fi
 fi
 
 XCODE_ARGS=(

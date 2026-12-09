@@ -162,6 +162,30 @@ struct ModelsView: View {
                     Button("Refresh List") { engine.refreshLocalModels() }
                 }
 
+                Section("Download Model Pack from Hugging Face") {
+                    TextField("owner/repo", text: $engine.hfRepoId)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if engine.isDownloading {
+                        ProgressView(value: engine.downloadProgress)
+                    }
+                    if !engine.downloadStatus.isEmpty {
+                        Text(engine.downloadStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button("Download from Hugging Face") {
+                            engine.downloadPackFromHuggingFace()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(engine.isDownloading || engine.hfRepoId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if engine.isDownloading {
+                            Button("Cancel", role: .destructive) {
+                                engine.cancelDownload()
+                            }
+                        }
+                    }
+                }
+
                 Section("Optional: LAN Pack Download") {
                     TextField("http://<mac-ip>:8765", text: $engine.downloadURLText)
                         .textInputAutocapitalization(.never)
