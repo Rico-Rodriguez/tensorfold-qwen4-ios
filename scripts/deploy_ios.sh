@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+DEVICE_ID="${1:-${IOS_DEVICE_ID:-}}"
+TEAM_ID="${2:-${APPLE_TEAM_ID:-}}"
+
+if [[ -z "$DEVICE_ID" ]]; then
+  echo "Usage: $0 <device-udid> [apple-team-id]"
+  echo "Connected devices:"
+  xcrun devicectl list devices
+  exit 2
+fi
+
+if [[ ! -f "$ROOT_DIR/build/ios-lib/libtensorfold_qwen4_ios.a" ]]; then
+  echo "[deploy_ios] libtensorfold_qwen4_ios.a missing; running scripts/build_ios_lib.sh..."
+  "$ROOT_DIR/scripts/build_ios_lib.sh"
+fi
+
+XCODE_ARGS=(
+  -project "$ROOT_DIR/app/TensorFoldQwen4.xcodeproj"
+  -scheme TensorFoldQwen4
+  -configuration Release
+  -destination "id=$DEVICE_ID"
+  -derivedDataPath "$ROOT_DIR/build/DerivedData"
+  -allowProvisioningUpdates
+)
+if [[ -n "$TEAM_ID" ]]; then
+  XCODE_ARGS+=("DEVELOPMENT_TEAM=$TEAM_ID")
+fi
+
+xcodebuild "${XCODE_ARGS[@]}" build
+xcrun devicectl device install app \
+  --device "$DEVICE_ID" \
+  "$ROOT_DIR/build/DerivedData/Build/Products/Release-iphoneos/TensorFoldQwen4.app"
