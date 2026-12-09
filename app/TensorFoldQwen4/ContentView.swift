@@ -434,114 +434,7 @@ struct ChatView: View {
                     .background(.ultraThinMaterial)
                 }
 
-                HStack(spacing: 8) {
-                    Menu {
-                        Button {
-                            Task {
-                                await engine.suspendExpertCacheForUI()
-                                showCamera = true
-                            }
-                        } label: {
-                            Label("Take Photo", systemImage: "camera")
-                        }
-                        Button {
-                            Task {
-                                await engine.suspendExpertCacheForUI()
-                                showPhotoPicker = true
-                            }
-                        } label: {
-                            Label("Choose Photo", systemImage: "photo.on.rectangle")
-                        }
-                    } label: {
-                        Image(systemName: attachedImage != nil ? "camera.fill" : "plus.circle")
-                            .font(.title3)
-                            .foregroundStyle(engine.modelHasVision ? .blue : .secondary)
-                    }
-                    .disabled(engine.loadedModelName == nil || engine.isGenerating)
-
-                    Button {
-                        voice.toggleListening(
-                            onTranscript: { partial in
-                                draft = partial
-                            },
-                            onFinal: { finalText in
-                                draft = finalText
-                                if voice.autoSendAfterDictation && engine.loadedModelName != nil && !engine.isGenerating {
-                                    sendCurrentDraft()
-                                }
-                            }
-                        )
-                    } label: {
-                        Image(systemName: voice.isListening ? "mic.circle.fill" : "mic")
-                            .font(.title3)
-                            .foregroundStyle(voice.isListening ? .red : .blue)
-                    }
-                    .disabled(engine.isGenerating)
-
-                    Toggle("Think", isOn: $engine.enableThinking)
-                        .toggleStyle(.button)
-                        .font(.caption2)
-
-                    TextField(
-                        voice.isListening ? "Listening..." : (engine.loadedModelName == nil ? "Load model first..." : "Ask Qwen4..."),
-                        text: $draft,
-                        axis: .vertical
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(1...4)
-                    .submitLabel(.send)
-                    .onSubmit {
-                        sendCurrentDraft()
-                    }
-                    .onKeyPress(.return) { press in
-                        if press.modifiers.contains(.shift) {
-                            allowNextNewline = true
-                            return .ignored
-                        }
-                        if engine.loadedModelName != nil && !engine.isGenerating &&
-                            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedImage != nil) {
-                            sendCurrentDraft()
-                            return .handled
-                        }
-                        return .handled
-                    }
-                    .onChange(of: draft) { oldValue, newValue in
-                        if allowNextNewline {
-                            allowNextNewline = false
-                            return
-                        }
-                        // On-screen iOS/iPadOS keyboards insert "\n" with axis: .vertical; treat a single Return press as Send (keep multi-line pastes).
-                        if newValue.count == oldValue.count + 1, newValue.hasSuffix("\n") {
-                            draft = String(newValue.dropLast())
-                            if engine.loadedModelName != nil && !engine.isGenerating &&
-                                (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedImage != nil) {
-                                sendCurrentDraft()
-                            }
-                        }
-                    }
-
-                    if engine.isGenerating {
-                        Button {
-                            engine.cancelGeneration()
-                            voice.stopSpeaking()
-                        } label: {
-                            Image(systemName: "stop.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(.red)
-                        }
-                    } else {
-                        Button {
-                            sendCurrentDraft()
-                        } label: {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.title2)
-                        }
-                        .disabled(engine.loadedModelName == nil || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachedImage == nil))
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(.bar)
+                composerBar
             }
             .navigationTitle(engine.loadedModelName == nil ? "TensorFold Chat" : "Qwen4-35B")
             .navigationBarTitleDisplayMode(.inline)
@@ -616,6 +509,119 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    private var canSendCurrentDraft: Bool {
+        engine.loadedModelName != nil && !engine.isGenerating &&
+            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedImage != nil)
+    }
+
+    private var composerBar: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Button {
+                    Task {
+                        await engine.suspendExpertCacheForUI()
+                        showCamera = true
+                    }
+                } label: {
+                    Label("Take Photo", systemImage: "camera")
+                }
+                Button {
+                    Task {
+                        await engine.suspendExpertCacheForUI()
+                        showPhotoPicker = true
+                    }
+                } label: {
+                    Label("Choose Photo", systemImage: "photo.on.rectangle")
+                }
+            } label: {
+                Image(systemName: attachedImage != nil ? "camera.fill" : "plus.circle")
+                    .font(.title3)
+                    .foregroundStyle(engine.modelHasVision ? .blue : .secondary)
+            }
+            .disabled(engine.loadedModelName == nil || engine.isGenerating)
+
+            Button {
+                voice.toggleListening(
+                    onTranscript: { partial in
+                        draft = partial
+                    },
+                    onFinal: { finalText in
+                        draft = finalText
+                        if voice.autoSendAfterDictation && engine.loadedModelName != nil && !engine.isGenerating {
+                            sendCurrentDraft()
+                        }
+                    }
+                )
+            } label: {
+                Image(systemName: voice.isListening ? "mic.circle.fill" : "mic")
+                    .font(.title3)
+                    .foregroundStyle(voice.isListening ? .red : .blue)
+            }
+            .disabled(engine.isGenerating)
+
+            Toggle("Think", isOn: $engine.enableThinking)
+                .toggleStyle(.button)
+                .font(.caption2)
+
+            TextField(
+                voice.isListening ? "Listening..." : (engine.loadedModelName == nil ? "Load model first..." : "Ask Qwen4..."),
+                text: $draft,
+                axis: .vertical
+            )
+            .textFieldStyle(.roundedBorder)
+            .lineLimit(1...4)
+            .submitLabel(.send)
+            .onSubmit {
+                if canSendCurrentDraft { sendCurrentDraft() }
+            }
+            .onKeyPress(keys: [.return]) { press in
+                if press.modifiers.contains(.shift) {
+                    allowNextNewline = true
+                    return .ignored
+                }
+                if canSendCurrentDraft {
+                    sendCurrentDraft()
+                }
+                return .handled
+            }
+            .onChange(of: draft) { oldValue, newValue in
+                if allowNextNewline {
+                    allowNextNewline = false
+                    return
+                }
+                // On-screen iOS/iPadOS keyboards insert "\n" with axis: .vertical; treat a single Return press as Send (keep multi-line pastes).
+                if newValue.count == oldValue.count + 1, newValue.hasSuffix("\n") {
+                    draft = String(newValue.dropLast())
+                    if canSendCurrentDraft {
+                        sendCurrentDraft()
+                    }
+                }
+            }
+
+            if engine.isGenerating {
+                Button {
+                    engine.cancelGeneration()
+                    voice.stopSpeaking()
+                } label: {
+                    Image(systemName: "stop.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.red)
+                }
+            } else {
+                Button {
+                    sendCurrentDraft()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title2)
+                }
+                .disabled(!canSendCurrentDraft)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 
     private func stripIncompleteToolCall(_ raw: String) -> String {
