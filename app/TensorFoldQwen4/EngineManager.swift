@@ -110,6 +110,45 @@ private let cProgressCallback: TfLoadProgressCallback = { stage, pct, detail, us
     box.onProgress(s, pct, d)
 }
 
+private final class BigStackExecutor {
+    private let lock = NSCondition()
+    private var queue: [() -> Void] = []
+    private var thread: Thread!
+
+    init(name: String, stackSize: Int = 8 * 1024 * 1024) {
+        let t = Thread { [weak self] in
+            self?.runLoop()
+        }
+        t.name = name
+        t.stackSize = stackSize
+        t.qualityOfService = .userInitiated
+        self.thread = t
+        t.start()
+    }
+
+    func async(_ work: @escaping () -> Void) {
+        lock.lock()
+        queue.append(work)
+        lock.signal()
+        lock.unlock()
+    }
+
+    private func runLoop() {
+        while true {
+            var next: (() -> Void)?
+            lock.lock()
+            while queue.isEmpty {
+                lock.wait()
+            }
+            next = queue.removeFirst()
+            lock.unlock()
+            autoreleasepool {
+                next?()
+            }
+        }
+    }
+}
+
 @MainActor
 final class EngineManager: ObservableObject {
     @Published var probe: DeviceProbeSummary?
@@ -145,7 +184,7 @@ final class EngineManager: ObservableObject {
 
     private var handle: OpaquePointer?
     private var activeTokenBox: TokenCallbackBox?
-    private let workQueue = DispatchQueue(label: "org.bobclawblaw.tensorfold.engine", qos: .userInitiated)
+    private let workQueue = BigStackExecutor(name: "org.bobclawblaw.tensorfold.engine", stackSize: 8 * 1024 * 1024)
 
     var documentsURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
