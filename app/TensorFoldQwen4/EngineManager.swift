@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 import os
 
 struct DeviceProbeSummary: Codable {
@@ -125,7 +126,8 @@ final class EngineManager: ObservableObject {
     @Published var loadDetail = ""
     @Published var lastError: String?
 
-    @Published var contextLength: UInt32 = 4096
+    @Published var selectedTab: Int = 0
+    @Published var contextLength: UInt32 = 2048
     @Published var expertCacheMB: UInt32 = 0 // 0 = auto
     @Published var useQ8Backbone: Bool = false
 
@@ -315,7 +317,7 @@ final class EngineManager: ObservableObject {
                 var p = TfQwen4OpenParams(
                     model_dir: cpath,
                     context_len: ctx,
-                    max_batch_rows: 128,
+                    max_batch_rows: 64,
                     expert_cache_mb: cacheMB,
                     use_q8_backbone: q8,
                     pread_mode: 1
@@ -331,6 +333,7 @@ final class EngineManager: ObservableObject {
                     self.handle = h
                     self.loadedModelName = model.name
                     self.loadDetail = "Loaded"
+                    self.selectedTab = 2
                     self.refreshStats()
                 } else {
                     self.lastError = "Load failed (\(rc)): \(errStr)"
@@ -457,10 +460,22 @@ final class EngineManager: ObservableObject {
         downloadProgress = 0
         downloadStatus = "Fetching manifest.json..."
         lastError = nil
+        UIApplication.shared.isIdleTimerDisabled = true
 
         Task.detached { [modelsRootURL] in
+            defer {
+                Task { @MainActor in
+                    UIApplication.shared.isIdleTimerDisabled = false
+                }
+            }
+            let cfg = URLSessionConfiguration.default
+            cfg.timeoutIntervalForRequest = 300
+            cfg.timeoutIntervalForResource = 7200
+            cfg.waitsForConnectivity = true
+            let session = URLSession(configuration: cfg)
+            defer { session.finishTasksAndInvalidate() }
             do {
-                let (data, _) = try await URLSession.shared.data(from: manifestURL)
+                let (data, _) = try await session.data(from: manifestURL)
                 struct PackFile: Decodable { let name: String; let size: UInt64 }
                 struct Manifest: Decodable { let model_name: String; let files: [PackFile] }
                 let manifest = try JSONDecoder().decode(Manifest.self, from: data)
@@ -481,12 +496,13 @@ final class EngineManager: ObservableObject {
                         }
                         continue
                     }
+                    let sizeMB = Double(item.size) / (1024.0 * 1024.0)
                     await MainActor.run {
-                        self.downloadStatus = "Downloading \(item.name) (\(idx + 1)/\(manifest.files.count))..."
+                        self.downloadStatus = String(format: "Downloading %@ (%.0f MB, %d/%d)...", item.name, sizeMB, idx + 1, manifest.files.count)
                     }
                     let encodedName = item.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.name
                     let fileURL = URL(string: "\(baseStr)/files/\(encodedName)")!
-                    let (tmpURL, resp) = try await URLSession.shared.download(from: fileURL)
+                    let (tmpURL, resp) = try await session.download(from: fileURL)
                     guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
                         throw NSError(domain: "Download", code: 1, userInfo: [NSLocalizedDescriptionKey: "HTTP error downloading \(item.name)"])
                     }
@@ -495,8 +511,11 @@ final class EngineManager: ObservableObject {
                     }
                     try FileManager.default.moveItem(at: tmpURL, to: target)
                     doneBytes += item.size
+                    let doneGiB = Double(doneBytes) / giB
+                    let totGiB = Double(totalBytes) / giB
                     await MainActor.run {
                         self.downloadProgress = Double(doneBytes) / Double(totalBytes)
+                        self.downloadStatus = String(format: "Downloaded %.2f / %.2f GiB (%d/%d files)", doneGiB, totGiB, idx + 1, manifest.files.count)
                     }
                 }
 

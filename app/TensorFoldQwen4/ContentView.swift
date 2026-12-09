@@ -4,13 +4,16 @@ struct ContentView: View {
     @EnvironmentObject var engine: EngineManager
 
     var body: some View {
-        TabView {
+        TabView(selection: $engine.selectedTab) {
             ProbeView()
                 .tabItem { Label("Probe", systemImage: "cpu") }
+                .tag(0)
             ModelsView()
                 .tabItem { Label("Models", systemImage: "externaldrive") }
+                .tag(1)
             ChatView()
                 .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                .tag(2)
         }
     }
 }
@@ -100,6 +103,8 @@ struct ModelsView: View {
                     }
                     Picker("GPU Expert Cache", selection: $engine.expertCacheMB) {
                         Text("Auto (from Jetsam headroom)").tag(UInt32(0))
+                        Text("512 MiB (tight Personal Team)").tag(UInt32(512))
+                        Text("768 MiB").tag(UInt32(768))
                         Text("1,024 MiB (iPhone 12 GB)").tag(UInt32(1024))
                         Text("1,536 MiB").tag(UInt32(1536))
                         Text("2,048 MiB").tag(UInt32(2048))
@@ -178,6 +183,26 @@ struct ChatView: View {
                         .background(.ultraThinMaterial)
                 }
 
+                if engine.loadedModelName == nil {
+                    VStack(spacing: 10) {
+                        Text("No model loaded yet")
+                            .font(.headline)
+                        Text("Download the Qwen4-35B-A3B pack from your Mac in the Models tab and tap Load before sending messages.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("Open Models Tab") {
+                            engine.selectedTab = 1
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity)
+                    .background(Color.secondary.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .padding()
+                }
+
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
@@ -211,6 +236,7 @@ struct ChatView: View {
                         }
                         .padding()
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of: engine.messages.count) { _, _ in
                         if let last = engine.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }

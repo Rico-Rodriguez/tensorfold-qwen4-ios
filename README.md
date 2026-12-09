@@ -1,6 +1,6 @@
 # TensorFold Qwen4-35B-A3B for iOS & iPadOS (Metal 4 NAX)
 
-Universal native SwiftUI app and Zig Metal 4 NAX inference static library (`libtensorfold_qwen4_ios.a`) for running **Qwen4-35B-A3B-Abliterated-v1** locally on **M5 iPad Pro** (`iPad17,4`, 16 GB) and **iPhone 17 Pro Max** (`iPhone18,2`, 12 GB) using [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`, pinned commit `4e6ad44747`).
+Universal native SwiftUI app and Zig Metal 4 NAX inference static library (`libtensorfold_qwen4_ios.a`) for running **Qwen4-35B-A3B-Abliterated-v1** locally on **M5 iPad Pro** (`iPad17,4`, 16 GB) and **iPhone 17 Pro Max** (`iPhone18,2`, 12 GB) using [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`, pinned commit `24a38380e4`).
 
 ## Architecture
 
@@ -25,7 +25,7 @@ Running a 35B-parameter MoE (`3B` active) with a 19 GiB Per-Layer Embedding (PLE
 ## Target Devices
 
 - **M5 iPad Pro 13-inch (`iPad17,4`, 16 GB unified RAM):** `applegpu_g17` (Metal 4 + NAX tensor units). Auto-sizes GPU LRU cache to hold ~2,000-4,000+ experts simultaneously depending on signing tier.
-- **iPhone 17 Pro Max (`iPhone18,2`, 12 GB unified RAM):** `applegpu_g17` (Metal 4 + NAX tensor units). Runs comfortably in ~3.3-4.3 GiB total Metal RAM under default Personal Team signing.
+- **iPhone 17 Pro Max (`iPhone18,2`, 12 GB unified RAM):** `applegpu_g18p` (`Apple A19 Pro GPU`, gen 18, Metal 4 + NAX tensor units). Verified `8/8` Qwen4 Metal 4 NAX shaders compiling in `1.59 s` on-device; runs inside the `3.29 GiB` default Personal Team ceiling with `ctx=2048`, `max_batch_rows=64`, and an auto-sized ~0.9-1.1 GiB GPU LRU expert cache (~1,000+ experts).
 
 ## Repository Layout
 
@@ -82,8 +82,16 @@ Then open **TensorFold Qwen4** on your iPad or iPhone -> **Models** tab -> enter
 
 ## Host C-ABI Verification (macOS M5 Ultra)
 
-Verified with `scripts/test_macos_c_api.c` against `libtensorfold_qwen4_macos.a` (`4e6ad44747`, `pread_mode=1`, `context_len=4096`):
+Verified with `scripts/test_macos_c_api.c` against `libtensorfold_qwen4_macos.a` (`24a38380e4`, `pread_mode=1`, `context_len=4096`):
 
 - **Q4 g64 backbone + EXL3 2.5 bpw `mul1` (`30.83 GiB` pack, `1.0 GiB` LRU cache / `1,089` slots):** `3.31 GiB` peak Metal RAM (`2.10 GiB` initial footprint), `55.8%` cold hit rate, `29.5 tok/s` prefill, `16.2 tok/s` decode.
 - **Q4 g64 backbone + EXL3 2.5 bpw `mul1` (`30.83 GiB` pack, `2.0 GiB` LRU cache / `2,178` slots):** `4.33 GiB` peak Metal RAM (`2.10 GiB` initial footprint), `75.2%` cold hit rate, `17.4 tok/s` decode.
 - **Q4 g64 backbone + EXL3 4.0 bpw `mul1` (`36.45 GiB` pack, `2.0 GiB` LRU cache / `1,365` slots):** `4.32 GiB` peak Metal RAM, `66.2%` cold hit rate, `18.0 tok/s` decode.
+
+## On-Device Hardware Probe (Live Measurements)
+
+### iPhone 17 Pro Max (`iPhone18,2`, iOS 27.2.1, Personal Team)
+
+- **GPU:** `Apple A19 Pro GPU` (`applegpu_g18p`, gen `18`), Metal 4 Queue = `YES`, NAX Tensor Units = `YES`
+- **Qwen4 Metal 4 NAX Shaders:** **`8/8` compiled** in **`1,590 ms`** (`bf16_proj` 651.6 ms, `bf16_nax` 131.7 ms, `q8_proj` 137.5 ms, `moe_exl3` 49.7 ms, `moe_exl3_nax` 285.2 ms, `qsa_flash_nax` 153.3 ms, `gdn_fast` 33.8 ms, `gdn_chunk_nax` 146.9 ms)
+- **Memory:** Physical RAM `11.42 GiB`, Metal Recommended Working Set `8.00 GiB`, Max Buffer Length `6.00 GiB`, Personal Team `os_proc_available_memory` = **`3.29 GiB`** (safe ramp reached `2.50 GiB` before 768 MiB headroom guard, zero allocation errors)
