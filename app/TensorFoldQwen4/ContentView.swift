@@ -105,12 +105,14 @@ struct ModelsView: View {
                     }
                     Picker("GPU Expert Cache", selection: $engine.expertCacheMB) {
                         Text("Auto (from Jetsam headroom)").tag(UInt32(0))
-                        Text("512 MiB (tight Personal Team)").tag(UInt32(512))
+                        Text("256 MiB (minimal)").tag(UInt32(256))
+                        Text("384 MiB (iPhone safe)").tag(UInt32(384))
+                        Text("512 MiB").tag(UInt32(512))
                         Text("768 MiB").tag(UInt32(768))
-                        Text("1,024 MiB (iPhone 12 GB)").tag(UInt32(1024))
+                        Text("1,024 MiB").tag(UInt32(1024))
                         Text("1,536 MiB").tag(UInt32(1536))
-                        Text("2,048 MiB").tag(UInt32(2048))
-                        Text("3,072 MiB (iPad 16 GB)").tag(UInt32(3072))
+                        Text("2,048 MiB (iPad 16 GB)").tag(UInt32(2048))
+                        Text("3,072 MiB").tag(UInt32(3072))
                         Text("4,096 MiB").tag(UInt32(4096))
                         Text("6,144 MiB").tag(UInt32(6144))
                     }
@@ -170,7 +172,9 @@ struct ModelsView: View {
                         ProgressView(value: engine.downloadProgress)
                     }
                     if !engine.downloadStatus.isEmpty {
-                        Text(engine.downloadStatus).font(.caption).foregroundStyle(.secondary)
+                        Text(engine.downloadStatus)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
                     HStack {
                         Button("Download from Hugging Face") {
@@ -194,7 +198,9 @@ struct ModelsView: View {
                         ProgressView(value: engine.downloadProgress)
                     }
                     if !engine.downloadStatus.isEmpty {
-                        Text(engine.downloadStatus).font(.caption).foregroundStyle(.secondary)
+                        Text(engine.downloadStatus)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
                     Button("Download Pack") {
                         engine.downloadPackFromLAN()
