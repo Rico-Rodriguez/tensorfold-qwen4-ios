@@ -83,17 +83,19 @@ private func cStringFromTuple<T>(_ tuple: T) -> String {
 private let giB: Double = 1024.0 * 1024.0 * 1024.0
 
 /// Incremental UTF-8 decoder that buffers split 2/3/4-byte sequences (e.g., emojis split across BPE tokens).
+/// Uses [UInt8] instead of Data so startIndex is always 0 after removeFirst().
 private final class Utf8StreamDecoder {
-    private var buffer = Data()
+    private var buffer: [UInt8] = []
 
     func push(_ ptr: UnsafePointer<CChar>, count: Int) -> String {
         guard count > 0 else { return "" }
-        buffer.append(UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self), count: count)
+        let raw = UnsafeBufferPointer(start: UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self), count: count)
+        buffer.append(contentsOf: raw)
         let split = completeUtf8PrefixLength(buffer)
         guard split > 0 else { return "" }
-        let chunk = buffer.prefix(split)
+        let s = String(decoding: buffer[0..<split], as: UTF8.self)
         buffer.removeFirst(split)
-        return String(decoding: chunk, as: UTF8.self)
+        return s
     }
 
     func flush() -> String {
@@ -103,7 +105,7 @@ private final class Utf8StreamDecoder {
         return s
     }
 
-    private func completeUtf8PrefixLength(_ data: Data) -> Int {
+    private func completeUtf8PrefixLength(_ data: [UInt8]) -> Int {
         let n = data.count
         guard n > 0 else { return 0 }
         let scanStart = max(0, n - 4)
@@ -660,7 +662,11 @@ final class EngineManager: ObservableObject {
                     return (rc, stats, String(cString: errBuf), raw, cancelled)
                 }
 
-                    self.logBreadcrumb("send_done rc=\(result.rc) gen=\(result.stats.generated_tokens)")
+                    self.logBreadcrumb(String(format: "send_done rc=%d prompt=%u (%.1f tok/s) gen=%u (%.1f tok/s) io=%.0fms misses=%llu",
+                                              result.rc,
+                                              result.stats.prompt_tokens, result.stats.prefill_tok_s,
+                                              result.stats.generated_tokens, result.stats.decode_tok_s,
+                                              result.stats.expert_io_ms, result.stats.expert_cache_misses))
                 if result.rc != 0 {
                     self.lastError = "Generate failed (\(result.rc)): \(result.err)"
                     break
