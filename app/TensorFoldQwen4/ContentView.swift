@@ -219,6 +219,7 @@ struct ChatView: View {
     @EnvironmentObject var voice: VoiceManager
 
     @State private var draft = ""
+    @State private var allowNextNewline = false
     @State private var attachedImage: UIImage?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showPhotoPicker = false
@@ -488,6 +489,36 @@ struct ChatView: View {
                     )
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...4)
+                    .submitLabel(.send)
+                    .onSubmit {
+                        sendCurrentDraft()
+                    }
+                    .onKeyPress(.return) { press in
+                        if press.modifiers.contains(.shift) {
+                            allowNextNewline = true
+                            return .ignored
+                        }
+                        if engine.loadedModelName != nil && !engine.isGenerating &&
+                            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedImage != nil) {
+                            sendCurrentDraft()
+                            return .handled
+                        }
+                        return .handled
+                    }
+                    .onChange(of: draft) { oldValue, newValue in
+                        if allowNextNewline {
+                            allowNextNewline = false
+                            return
+                        }
+                        // On-screen iOS/iPadOS keyboards insert "\n" with axis: .vertical; treat a single Return press as Send (keep multi-line pastes).
+                        if newValue.count == oldValue.count + 1, newValue.hasSuffix("\n") {
+                            draft = String(newValue.dropLast())
+                            if engine.loadedModelName != nil && !engine.isGenerating &&
+                                (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedImage != nil) {
+                                sendCurrentDraft()
+                            }
+                        }
+                    }
 
                     if engine.isGenerating {
                         Button {
