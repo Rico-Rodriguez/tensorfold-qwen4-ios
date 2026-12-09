@@ -5,7 +5,8 @@ Run **Qwen4-35B-A3B-Abliterated-v1** (a 35-billion-parameter multimodal Mixture-
 - **M5 iPad Pro (16 GB, Personal Team 4.99 GiB RAM limit):** **`76.0 tok/s` photo prefill**, **`72.1 tok/s` text prefill**, **`21.3 tok/s` decode**
 - **iPhone 17 Pro Max (12 GB, Personal Team 3.29 GiB RAM limit):** **`52.2 tok/s` photo prefill**, **`44.6 tok/s` text prefill**, **`13.3 tok/s` decode**
 - **Prebuilt Weights (`31.66 GiB`, 57 files, 1-tap in-app download):** [BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS](https://huggingface.co/BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS)
-- **Prebuilt iOS Engine (`libtensorfold_qwen4_ios.a`, `2.2 MB`):** [GitHub Release `v0.2.0`](https://github.com/BobClawblaw/tensorfold-qwen4-ios/releases/tag/v0.2.0) (built from [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) `feat/qwen4-ios-metal4` @ `c1cf22e70c`)
+- **Prebuilt iOS Engine (`libtensorfold_qwen4_ios.a`, `2.2 MB`):** [GitHub Release `v0.3.0`](https://github.com/BobClawblaw/tensorfold-qwen4-ios/releases/tag/v0.3.0) (built from [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) `feat/qwen4-ios-metal4` @ `8957066113`)
+- **Live `recipe-harness` Qualification Report:** [Run `20261209-144801-quick` Dossier](https://bobclawblaw.github.io/recipe-harness/target/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/20261209-144801-quick/) | [10-Question Logic Traces](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/) | [32K Prefill Dossier](https://bobclawblaw.github.io/recipe-harness/target/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/20261209-145126-prefill-32k/)
 
 ## Live On-Device Screenshots
 
@@ -35,7 +36,43 @@ All mobile runs below use the same `31.66 GiB` pack (`Q4 g64` backbone + `2.5 bp
 | **iPhone 17 Pro Max** (`iPhone18,2`, `applegpu_g18p`) | Text (`189` prompt / `115` gen) | - | **`44.6 tok/s` prefill / `13.3 tok/s` decode** | - | `924` slots, `2.59 GiB` Metal |
 | **iPhone 17 Pro Max** (`iPhone18,2`, `applegpu_g18p`) | Text long reply (`27` prompt / `442` gen) | - | **`28.2 tok/s` prefill / `12.7 tok/s` decode** | - | `924/924` warm, `2.60 GiB` Metal (`0.36 GiB` avail) |
 | **iPhone 17 Pro Max** (`iPhone18,2`, `applegpu_g18p`) | Multimodal Photo (`136` prompt / `123` gen) | `4.2` prefill / `2.5` decode | **`52.2 tok/s` prefill / `12.0 tok/s` decode** | **12.4x / 4.8x** | `57.5%` hit (`5,176 ms` IO), `2.61 GiB` Metal |
-| **macOS M5 Ultra** (host C-ABI, `2.5 GiB` LRU) | Text (`201` prompt / `48` gen) | `52.8` prefill / `20.9` decode | **`406.3 tok/s` prefill / `55.1 tok/s` decode** | **7.7x / 2.6x** | `2,640` slots (full-resident: **`753.2` / `131.3 tok/s`**) |
+| **macOS M5 Ultra** (host C-ABI, `2.5 GiB` LRU, `v0.3.0` @ `8957066113`) | Text (`201` prompt / `48` gen) | `52.8` prefill / `20.9` decode | **`695.0 tok/s` prefill / `95.7 tok/s` decode** (`69.9` novel / `105.8` code / `177.0` JSON) | **13.2x / 4.6x** | `2,640` slots + overlapped NVMe IO + lossless N-gram spec (resident: **`1,620.4` / `145.1-347.1 tok/s`**) |
+
+## Verified `recipe-harness` Qualification (`TensorFold 8957066113` on Apple M5 Ultra)
+
+The exact same `31.66 GiB` mobile pack (`MLX Q4 g64` backbone + `EXL3 2.5 bpw mul1` routed experts + `FP8` PLE + `BF16` vision) is qualified through [`recipe-harness`](https://bobclawblaw.github.io/recipe-harness/) against `tensorfold-native` (`64K` BF16 KV, `1` stream, vision + grammar + tools enabled):
+
+- **Full Interactive Telemetry:** [Quick Gate Dossier (`20261209-144801-quick`)](https://bobclawblaw.github.io/recipe-harness/target/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/20261209-144801-quick/) | [10-Question Logic Traces](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/) | [32K Prefill Dossier (`20261209-145126-prefill-32k`)](https://bobclawblaw.github.io/recipe-harness/target/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/20261209-145126-prefill-32k/)
+
+### Gate Summary
+
+| Check | Result | Throughput / Notes |
+| --- | --- | --- |
+| **10-Question Logic (Thinking Off)** | **9/10 (90.0%)** | `119.7 tok/s` avg (`5,514` tok, `46.1s`, `0` truncated) |
+| **10-Question Logic (Thinking On)** | **9/10 (90.0%)** | `125.2 tok/s` avg (`6,487` tok, `8,975` reasoning chars, `0` `<think>` leaks) |
+| **Built-in Vision Check** | **6/6 (100.0%)** | `91.0 tok/s` (`436` tok, `4.8s`: color/shape, OCR `CODE-4829`, counting `5`, spatial, multi-image math `164`, chart) |
+| **Structured Outputs (XGrammar)** | **18/18 (100%)** | All 18 schemas/regexes obey; bad regex returns `400` |
+| **Tool Calling** | **5/5 (100%)** | All 5 tool-calling cases pass |
+| **Seeded Sampling Determinism** | **9/9 (100%)** | All 9 seeded repeats match bit-for-bit (`0` errors) |
+| **Vision URL Safety** | **PASS** | `public 200`, `loopback 400`, `http 400` |
+| **Prompt Cache / Multi-Turn** | **PASS** | `resumed == again: True` (`5,573/5,650` cached, TTFT `0.132s` vs `0.331s` cold) |
+| **Ruler (Fresh / After, 1 user)** | **142.5-143.4 tok/s** | Prose `142.9/143.3`, Code `143.4/143.3`, Structured `142.5/143.3`, List `143.0/143.1` (`0.12-0.14s` TTFT) |
+| **Long-Context Cold Prefill (`prefill-32k`)** | **Up to `4,409.5 tok/s`** | `2.2K`: `3,901.1 tok/s` (`0.57s`), `8.8K`: `4,226.9 tok/s` (`2.07s`), `17.5K`: `4,344.6 tok/s` (`4.03s`), `32.8K`: **`4,409.5 tok/s`** (`7.43s`) |
+
+### 10-Question Logic Gate (Thinking Off vs Thinking On)
+
+| # | Question | Dimension | Ground Truth | Thinking Off | Thinking On | Delta | Trace |
+|---:|---|---|---:|---|---|---|---|
+| 1 | `river-capacity` | Premise faithfulness (anti-memorization) | `3` | **PASS** (`3`, 129.4 tok/s, 3.66s, 473 tok) | **PASS** (`3`, 121.4 tok/s, 4.93s, 598 tok, 1,094c think) | both pass | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/river-capacity/) |
+| 2 | `syllogism` | Formal quantifier and syllogistic logic | `C` | **PASS** (`C`, 111.5 tok/s, 3.48s, 388 tok) | **PASS** (`C`, 122.3 tok/s, 4.15s, 508 tok, 841c think) | both pass | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/syllogism/) |
+| 3 | `knights-knaves` | Self-referential truth-table deduction | `Bob` | **PASS** (`Bob`, 119.0 tok/s, 5.33s, 634 tok) | **PASS** (`Bob`, 126.8 tok/s, 5.98s, 758 tok, 1,327c think) | both pass | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/knights-knaves/) |
+| 4 | `scheduling-csp` | Constraint satisfaction and ordering | `Delta` | **PASS** (`Delta`, 117.3 tok/s, 4.14s, 486 tok) | **PASS** (`Delta`, 122.9 tok/s, 4.46s, 548 tok, 579c think) | both pass | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/scheduling-csp/) |
+| 5 | `bayes-base-rate` | Conditional probability (base-rate Bayes) | `25` | **PASS** (`25`, 118.1 tok/s, 4.52s, 534 tok) | **PASS** (`25`, 124.8 tok/s, 3.04s, 379 tok, 106c think) | both pass | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/bayes-base-rate/) |
+| 6 | `state-tracking` | Sequential state tracking and mutation | `23` | **PASS** (`23`, 118.4 tok/s, 4.21s, 498 tok) | **FAIL** (`28`, 126.1 tok/s, 4.20s, 529 tok, 509c think) | **-thinking regressed** | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/state-tracking/) |
+| 7 | `code-trace` | Algorithmic control-flow simulation | `68` | **PASS** (`68`, 118.1 tok/s, 3.94s, 465 tok) | **PASS** (`68`, 128.5 tok/s, 6.67s, 857 tok, 634c think) | both pass | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/code-trace/) |
+| 8 | `adversarial-pigeonhole` | Adversarial worst-case combinatorics | `21` | **FAIL** (`27`, 123.4 tok/s, 7.33s, 905 tok) | **PASS** (`21`, 126.8 tok/s, 10.45s, 1,326 tok, 3,176c think) | **+thinking fixed** | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/adversarial-pigeonhole/) |
+| 9 | `modular-crt` | Modular arithmetic (staggered schedules) | `58` | **PASS** (`58`, 122.3 tok/s, 6.55s, 801 tok) | **PASS** (`58`, 126.5 tok/s, 5.79s, 733 tok, 579c think) | both pass | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/modular-crt/) |
+| 10 | `dedup-invariant` | Non-linear ratio conservation invariant | `100` | **PASS** (`100`, 112.9 tok/s, 2.92s, 330 tok) | **PASS** (`100`, 117.5 tok/s, 2.14s, 251 tok, 130c think) | both pass | [Before/After](https://bobclawblaw.github.io/recipe-harness/logic/qwen4-35b-abliterated-v1-exl3-2p5bpw-ios-m5/dedup-invariant/) |
 
 ## Install on Your Own iPhone or iPad (5 Minutes, Free Apple ID)
 
@@ -95,13 +132,14 @@ Find your device UDID with `xcrun devicectl list devices` and pass your Apple Te
 
 ## How a 35B Multimodal Model Fits Inside iPhone & iPad RAM
 
-Running a 35B-parameter MoE (`3B` active per token) with a `19.07 GiB` Per-Layer Embedding (PLE) table inside `3.29 GiB` (iPhone) and `4.99 GiB` (iPad) Jetsam ceilings uses five engine innovations in [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`):
+Running a 35B-parameter MoE (`3B` active per token) with a `19.07 GiB` Per-Layer Embedding (PLE) table inside `3.29 GiB` (iPhone) and `4.99 GiB` (iPad) Jetsam ceilings uses six engine innovations in [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4` @ `8957066113`):
 
 1. **Zero-VA `pread()` Checkpoint I/O:** Reads the `19.07 GiB` FP8 E4M3 PLE table and `0.95 GiB` `embed_tokens` directly by file descriptor and byte offset (~2-6 KB per token) without `mmap()`ing 20+ GiB of virtual address space.
-2. **Metal 4 NAX `uint4b_format` Q4 g64 Backbone:** Quantizes the `4.32 GiB` BF16 text backbone (`GDN`, `HC`, `QSA`, shared expert, `lm_head`) to `1.25 GiB` MLX Q4 g64, running 2-col/simdgroup coalesced decode GEMV (`r1` / `wide`) and hardware Metal 4 `uint4b_format` tensor-core prefill GEMM (`nax32` / `nax64`, zero dequantization).
-3. **Metal 4 NAX `2.5 bpw` `mul1` EXL3 Routed Experts:** Coalesced 20-word tile loads + branchless 32-bit funnel shifts decode `2.5 bpw` (`halves == 5`) trellis tiles directly into Metal 4 NAX cooperative tensors across `m1`, `m8`, `m16`, `p32`, `p64`, and fused prefill `gate+up` kernels.
-4. **Budget-Aware `mmap`-Backed GPU LRU Expert Cache + 6-Worker GCD Streaming:** Automatically sizes a fixed shared Metal buffer pool from `os_proc_available_memory()` (~924 slots on iPhone 17 Pro Max, ~2,475 slots on M5 iPad Pro) and streams cold misses in parallel across 6 GCD workers. Under tight ceilings, suspending the cache `munmap()`s its backing pages immediately to return 100% of physical RAM to Jetsam.
-5. **Block-Streamed Metal ViT:** Streams one vision transformer block at a time (`~30.5 MiB`) through a single `~61 MiB` staging buffer instead of loading the entire `852 MiB` vision tower into GPU RAM.
+2. **Fused Metal 4 NAX16 + Wide Q4 g64 Backbone:** Quantizes the `4.32 GiB` BF16 text backbone (`GDN`, `HC`, `QSA`, shared expert, `lm_head`) to `1.25 GiB` MLX Q4 g64. Fuses Hyper-Connections (`hcFusedPreNormed` + `hc_up_mix_r1`), fused shared `gate+up+SwiGLU`, mixed-format (MLX4 + BF16) `projectPacked` / `projectPair` (eliminating thousands of per-row blit copies across all 30 GDN and 10 QSA layers), 4-col/simdgroup `r1` decode GEMV, wide K-split for small-N projections (`hc.down`, `router`, `shared_expert`), and low-register Metal 4 `uint4b_format` `nax16` hardware tensor-core GEMM for large-N prefill and speculative verification.
+3. **Vectorized `2.5 bpw` Decode GEMV + Metal 4 NAX `2.5 bpw` Multi-Row EXL3 Experts:** Uses a low-register FP32 `float2` vectorized `2.5 bpw` `mul1` decode GEMV for `rows=1` (1.31x faster GU and 1.26x faster DOWN vs NAX `m1` at 99.7% FP16 parity) and Metal 4 NAX cooperative-tensor `2.5 bpw` kernels (`m8`, `m16`, `p32`, `p64`, fused prefill `gate+up`) for multi-row speculative verification and prefill.
+4. **Overlapped GPU/CPU Streaming LRU Cache + 3-Way Parallel Decode NVMe I/O:** Automatically sizes an `mmap`-backed shared Metal LRU pool from `os_proc_available_memory()`, splits every missed expert into 3 independent `gate`/`up`/`down` parallel GCD `pread()` tasks (up to 10 workers with sequential-write 160-byte repack), and overlaps CPU NVMe reads with GPU `shared_expert` execution via Metal 4 `waitOnly()` on the router command buffer. Under tight ceilings, suspending the cache `munmap()`s backing pages immediately to return 100% of physical RAM to Jetsam.
+5. **Zero-Weight Lossless N-Gram Prompt-Lookup Speculative Decoding:** Scans recent prompt and conversation token history for 3-to-5-gram matches, verifies up to 3 rows (tight iOS) or 5 rows (iPad / macOS) in a single forward pass using `nax16` + bucketed `m8` NAX, and commits accepted frames with TensorFold's zero-copy `State.keep()` slot swap (100% lossless for both greedy and seeded sampling, zero extra weights, zero overhead when no N-gram matches).
+6. **Block-Streamed Metal ViT:** Streams one vision transformer block at a time (`~30.5 MiB`) through a single `~61 MiB` staging buffer instead of loading the entire `852 MiB` vision tower into GPU RAM.
 
 ### Memory & Storage Breakdown
 
@@ -110,7 +148,7 @@ Running a 35B-parameter MoE (`3B` active per token) with a `19.07 GiB` Per-Layer
 | Text backbone (`485` Q4 matrices + norms/routers) | MLX Q4 g64 + BF16 | `1.25 GiB` | `1.25 GiB` | Resident Metal buffers (`uint4b_format` NAX) |
 | `embed_tokens` | BF16 | `0.95 GiB` | `0 GiB` | Zero-VA `pread()` (~4 KB/tok) |
 | Per-Layer Embedding (PLE) table (`5` shards) | FP8 E4M3 | `19.07 GiB` | `0 GiB` | Zero-VA `pread()` (~2 KB/tok) |
-| Routed experts (`40L x 256E`) | EXL3 `2.5 bpw` `mul1` | `9.53 GiB` | Auto LRU (`0.9-2.3+ GiB`) | `mmap`-backed GPU LRU + 6-worker NVMe `pread()` |
+| Routed experts (`40L x 256E`) | EXL3 `2.5 bpw` `mul1` | `9.53 GiB` | Auto LRU (`0.9-2.3+ GiB`) | `mmap`-backed GPU LRU + overlapped 3-way/10-worker NVMe `pread()` |
 | Vision tower (`333` tensors) | BF16 | `0.83 GiB` | `0 GiB` idle (`~0.12 GiB` peak) | Block-streamed Metal ViT + 3D M-RoPE |
 | KV cache + GDN states + scratch (`ctx=2048`) | BF16 / FP32 | - | `~0.40-0.55 GiB` | Resident Metal buffers (`13 MiB` iOS GDN scratch) |
 | **Total Mobile Pack** | - | **`31.66 GiB`** | **`~2.6-4.0 GiB` (auto-sized)** | Runs inside free Apple Personal Team limits |
