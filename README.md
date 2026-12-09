@@ -101,7 +101,17 @@ Verified against `libtensorfold_qwen4_macos.a` (`c1cf22e70c`, `pread_mode=1`, `c
 - **Full-Resident GPU Compute (`cache_mb=0`, zero NVMe misses):** **`753.2 tok/s` prefill** (`201` tok) and **`131.3 tok/s` decode** (`7.6 ms/tok`).
 - **Numerical Parity:** Direct Metal 4 GPU parity tests against the scalar reference confirmed `99.98%` bit-exact BF16 (`<= 1` BF16 ULP) across `r1`, `fast`, `wide`, `nax32`, and `nax64` Q4 kernels, and `99.7%` bit-exact FP16 (`<= 1` ULP) across all `2.5 bpw` EXL3 NAX modes (`m1`, `m8`, `m16`, `p32`, `p64`).
 
-## On-Device Hardware Probe (Live Measurements)
+## On-Device Hardware Probe & Live Benchmarks
+
+All on-device numbers below are measured standalone (zero LAN server, zero paid entitlements) on the `31.66 GiB` `Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS` pack with `ctx=2048` and TensorFold `c1cf22e70c` (Metal 4 NAX `uint4b_format` Q4 g64 + Metal 4 NAX `2.5 bpw` `mul1` EXL3):
+
+| Device | Workload | Before (`77a76c19a2` scalar) | After (`c1cf22e70c` Metal 4 NAX) | Speedup | Cache / Memory |
+| --- | --- | --- | --- | --- | --- |
+| **M5 iPad Pro 13-inch** (`iPad17,4`, `applegpu_g17g`) | Text (`189` prompt / `260` gen) | `7.4 tok/s` prefill, `4.9 tok/s` decode | **`72.1 tok/s` prefill, `21.3 tok/s` decode** | **9.7x prefill, 4.3x decode** | `83.1%` hit (`2,475` slots), `4.04 GiB` Metal |
+| **M5 iPad Pro 13-inch** (`iPad17,4`, `applegpu_g17g`) | Multimodal Photo (`139` prompt / `38` gen) | `7.4 tok/s` prefill, `4.8 tok/s` decode | **`76.0 tok/s` prefill, `18.7 tok/s` decode** | **10.3x prefill, 3.9x decode** | `63.7%` hit (LRU stayed warm!), `4.05 GiB` Metal |
+| **iPhone 17 Pro Max** (`iPhone18,2`, `applegpu_g18p`) | Text (`189` prompt / `115` gen) | - | **`44.6 tok/s` prefill, `13.3 tok/s` decode** | - | `924` slots, `2.59 GiB` Metal |
+| **iPhone 17 Pro Max** (`iPhone18,2`, `applegpu_g18p`) | Text long reply (`27` prompt / `442` gen) | - | **`28.2 tok/s` prefill, `12.7 tok/s` decode** | - | `924/924` warm, `2.60 GiB` Metal (`0.36 GiB` avail) |
+| **iPhone 17 Pro Max** (`iPhone18,2`, `applegpu_g18p`) | Multimodal Photo (`136` prompt / `123` gen) | `4.2 tok/s` prefill, `2.5 tok/s` decode | **`52.2 tok/s` prefill, `12.0 tok/s` decode** | **12.4x prefill, 4.8x decode** | `57.5%` hit (`5,176 ms` IO), `2.61 GiB` Metal |
 
 ### iPhone 17 Pro Max (`iPhone18,2`, iOS 27.2.1, Personal Team)
 
