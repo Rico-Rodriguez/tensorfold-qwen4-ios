@@ -35,5 +35,6 @@ echo "[build_ios_lib] iOS SDK: $IOS_SDK"
 
 mkdir -p "$ROOT_DIR/build/ios-lib"
 cp "$TF_ENGINE_DIR/zig-out/lib/libtensorfold_qwen4_ios.a" "$ROOT_DIR/build/ios-lib/libtensorfold_qwen4_ios.a"
+strip -S "$ROOT_DIR/build/ios-lib/libtensorfold_qwen4_ios.a"
 ls -lh "$ROOT_DIR/build/ios-lib/libtensorfold_qwen4_ios.a"
 lipo -info "$ROOT_DIR/build/ios-lib/libtensorfold_qwen4_ios.a"

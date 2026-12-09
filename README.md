@@ -5,7 +5,7 @@ Run **Qwen4-35B-A3B-Abliterated-v1** (a 35-billion-parameter multimodal Mixture-
 - **M5 iPad Pro (16 GB, Personal Team 4.99 GiB RAM limit):** **`76.0 tok/s` photo prefill**, **`72.1 tok/s` text prefill**, **`21.3 tok/s` decode**
 - **iPhone 17 Pro Max (12 GB, Personal Team 3.29 GiB RAM limit):** **`52.2 tok/s` photo prefill**, **`44.6 tok/s` text prefill**, **`13.3 tok/s` decode**
 - **Prebuilt Weights (`31.66 GiB`, 57 files, 1-tap in-app download):** [BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS](https://huggingface.co/BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS)
-- **Prebuilt iOS Engine (`libtensorfold_qwen4_ios.a`, `6.7 MB`):** [GitHub Release `v0.2.0`](https://github.com/BobClawblaw/tensorfold-qwen4-ios/releases/tag/v0.2.0) (built from [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) `feat/qwen4-ios-metal4` @ `c1cf22e70c`)
+- **Prebuilt iOS Engine (`libtensorfold_qwen4_ios.a`, `2.2 MB`):** [GitHub Release `v0.2.0`](https://github.com/BobClawblaw/tensorfold-qwen4-ios/releases/tag/v0.2.0) (built from [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) `feat/qwen4-ios-metal4` @ `c1cf22e70c`)
 
 ## Live On-Device Screenshots
 
