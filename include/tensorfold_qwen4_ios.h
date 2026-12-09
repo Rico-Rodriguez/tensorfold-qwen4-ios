@@ -174,6 +174,8 @@ int tf_qwen4_generate_multimodal(
 );
 
 int tf_qwen4_has_vision(TfQwen4Handle *handle);
+void tf_qwen4_suspend_cache(TfQwen4Handle *handle);
+int tf_qwen4_resume_cache(TfQwen4Handle *handle);
 int tf_qwen4_reset(TfQwen4Handle *handle);
 int tf_qwen4_stats(TfQwen4Handle *handle, TfQwen4MemoryStats *out_stats);
 void tf_qwen4_close(TfQwen4Handle *handle);

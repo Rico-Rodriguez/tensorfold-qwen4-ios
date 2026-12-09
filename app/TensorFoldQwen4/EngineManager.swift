@@ -710,6 +710,24 @@ final class EngineManager: ObservableObject {
         }
     }
 
+    func suspendExpertCacheForUI() async {
+        guard !isGenerating, let h = handle else { return }
+        await workQueue.run {
+            tf_qwen4_suspend_cache(h)
+        }
+        refreshStats()
+    }
+
+    func resumeExpertCacheAfterUI() {
+        guard !isGenerating, let h = handle else { return }
+        workQueue.async {
+            _ = tf_qwen4_resume_cache(h)
+            DispatchQueue.main.async {
+                self.refreshStats()
+            }
+        }
+    }
+
     func cancelGeneration() {
         activeTokenBox?.cancelled = true
     }

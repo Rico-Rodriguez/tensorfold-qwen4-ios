@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 struct CameraPicker: UIViewControllerRepresentable {
     var onImage: (UIImage) -> Void
@@ -24,8 +25,18 @@ struct CameraPicker: UIViewControllerRepresentable {
         init(_ parent: CameraPicker) { self.parent = parent }
 
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let img = info[.originalImage] as? UIImage {
-                parent.onImage(img)
+            let small: UIImage? = autoreleasepool {
+                if let url = info[.imageURL] as? URL,
+                   let down = ImageRgbConverter.downsample(url: url, maxSide: 768) {
+                    return down
+                }
+                if let img = info[.originalImage] as? UIImage {
+                    return ImageRgbConverter.downsample(image: img, maxSide: 768)
+                }
+                return nil
+            }
+            if let small = small {
+                parent.onImage(small)
             }
             parent.dismiss()
         }
@@ -37,6 +48,53 @@ struct CameraPicker: UIViewControllerRepresentable {
 }
 
 enum ImageRgbConverter {
+    /// Decode compressed image bytes (HEIC/JPEG/PNG) directly at thumbnail scale via ImageIO without decoding a 48MP bitmap into RAM.
+    static func downsample(data: Data, maxSide: CGFloat = 768) -> UIImage? {
+        let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithData(data as CFData, srcOpts as CFDictionary) else {
+            return nil
+        }
+        return makeThumbnail(from: src, maxSide: maxSide)
+    }
+
+    static func downsample(url: URL, maxSide: CGFloat = 768) -> UIImage? {
+        let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, srcOpts as CFDictionary) else {
+            return nil
+        }
+        return makeThumbnail(from: src, maxSide: maxSide)
+    }
+
+    static func downsample(image: UIImage, maxSide: CGFloat = 768) -> UIImage {
+        let orig = image.size
+        guard orig.width > 0, orig.height > 0 else { return image }
+        let scale = min(1.0, maxSide / max(orig.width, orig.height))
+        let w = max(16, Int(round(orig.width * scale)))
+        let h = max(16, Int(round(orig.height * scale)))
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1.0
+        fmt.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt)
+        return renderer.image { _ in
+            UIColor.white.setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: w, height: h))
+            image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+    }
+
+    private static func makeThumbnail(from src: CGImageSource, maxSide: CGFloat) -> UIImage? {
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxSide)
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cg)
+    }
+
     /// Normalize UIImage orientation, scale longest edge to maxSide, and return tight 24-bit RGB bytes.
     static func toRgbBytes(_ image: UIImage, maxSide: CGFloat = 768) -> (data: Data, width: UInt32, height: UInt32)? {
         let origSize = image.size
@@ -49,9 +107,9 @@ enum ImageRgbConverter {
         format.scale = 1.0
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format)
-        let normalized = renderer.image { ctx in
+        let normalized = renderer.image { _ in
             UIColor.white.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            UIRectFill(CGRect(x: 0, y: 0, width: w, height: h))
             image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
         }
         guard let cg = normalized.cgImage else { return nil }

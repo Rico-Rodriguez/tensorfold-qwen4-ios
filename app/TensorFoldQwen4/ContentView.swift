@@ -393,12 +393,18 @@ struct ChatView: View {
                 HStack(spacing: 8) {
                     Menu {
                         Button {
-                            showCamera = true
+                            Task {
+                                await engine.suspendExpertCacheForUI()
+                                showCamera = true
+                            }
                         } label: {
                             Label("Take Photo", systemImage: "camera")
                         }
                         Button {
-                            showPhotoPicker = true
+                            Task {
+                                await engine.suspendExpertCacheForUI()
+                                showPhotoPicker = true
+                            }
                         } label: {
                             Label("Choose Photo", systemImage: "photo.on.rectangle")
                         }
@@ -494,21 +500,36 @@ struct ChatView: View {
                     .disabled(engine.isGenerating || engine.messages.isEmpty)
                 }
             }
-            .sheet(isPresented: $showCamera) {
+            .fullScreenCover(isPresented: $showCamera, onDismiss: {
+                if attachedImage == nil {
+                    engine.resumeExpertCacheAfterUI()
+                }
+            }) {
                 CameraPicker { img in
                     attachedImage = img
                 }
             }
             .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+            .onChange(of: showPhotoPicker) { _, presented in
+                if !presented && selectedPhotoItem == nil && attachedImage == nil {
+                    engine.resumeExpertCacheAfterUI()
+                }
+            }
             .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem = newItem else { return }
                 Task {
-                    if let data = try? await newItem.loadTransferable(type: Data.self),
-                       let img = UIImage(data: data) {
-                        await MainActor.run {
+                    let downsampled: UIImage? = await Task.detached(priority: .userInitiated) {
+                        guard let data = try? await newItem.loadTransferable(type: Data.self) else { return nil }
+                        return ImageRgbConverter.downsample(data: data, maxSide: 768)
+                    }.value
+                    await MainActor.run {
+                        if let img = downsampled {
                             attachedImage = img
-                            selectedPhotoItem = nil
+                        } else {
+                            engine.lastError = "Could not load selected photo."
+                            engine.resumeExpertCacheAfterUI()
                         }
+                        selectedPhotoItem = nil
                     }
                 }
             }

@@ -1,6 +1,6 @@
 # TensorFold Qwen4-35B-A3B for iOS & iPadOS (Metal 4 NAX)
 
-Universal native SwiftUI app and Zig Metal 4 NAX inference static library (`libtensorfold_qwen4_ios.a`) for running **Qwen4-35B-A3B-Abliterated-v1** (text, native Metal vision, on-device tool calling, offline mic dictation, and optional voice synthesis) locally on **M5 iPad Pro** (`iPad17,4`, 16 GB) and **iPhone 17 Pro Max** (`iPhone18,2`, 12 GB) using [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`, pinned commit `bfa9cae55b`).
+Universal native SwiftUI app and Zig Metal 4 NAX inference static library (`libtensorfold_qwen4_ios.a`) for running **Qwen4-35B-A3B-Abliterated-v1** (text, native Metal vision, on-device tool calling, offline mic dictation, and optional voice synthesis) locally on **M5 iPad Pro** (`iPad17,4`, 16 GB) and **iPhone 17 Pro Max** (`iPhone18,2`, 12 GB) using [BobClawblaw/TensorFold](https://github.com/BobClawblaw/TensorFold/tree/feat/qwen4-ios-metal4) (`feat/qwen4-ios-metal4`, pinned commit `4d87191577`).
 
 - **Prebuilt Mobile Weights (`31.66 GiB`, 57 files, includes Metal Vision):** [BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS](https://huggingface.co/BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS) (1-tap resumable download directly inside the iOS app -> **Models** tab)
 - **Prebuilt `libtensorfold_qwen4_ios.a` (`6.8 MB`):** Attached to [GitHub Releases (`v0.2.0`)](https://github.com/BobClawblaw/tensorfold-qwen4-ios/releases/tag/v0.2.0) (fetch with `./scripts/fetch_ios_lib.sh` so you do not need to install Zig to open Xcode and run)
@@ -93,7 +93,7 @@ python3 scripts/push_pack_devicectl.py \
 
 ## Host C-ABI Verification (macOS M5 Ultra)
 
-Verified with `scripts/test_macos_c_api.c` against `libtensorfold_qwen4_macos.a` (`bfa9cae55b`, `pread_mode=1`, `context_len=4096`):
+Verified with `scripts/test_macos_c_api.c` against `libtensorfold_qwen4_macos.a` (`4d87191577`, `pread_mode=1`, `context_len=4096`):
 
 - **Q4 g64 backbone + EXL3 2.5 bpw `mul1` (`30.83 GiB` pack, `1.0 GiB` LRU cache / `1,089` slots):** `3.31 GiB` peak Metal RAM (`2.10 GiB` initial footprint), `55.8%` cold hit rate, `29.5 tok/s` prefill, `16.2 tok/s` decode.
 - **Q4 g64 backbone + EXL3 2.5 bpw `mul1` (`30.83 GiB` pack, `2.0 GiB` LRU cache / `2,178` slots):** `4.33 GiB` peak Metal RAM (`2.10 GiB` initial footprint), `75.2%` cold hit rate, `17.4 tok/s` decode.
