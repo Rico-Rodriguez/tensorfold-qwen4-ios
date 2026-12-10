@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var engine: EngineManager
@@ -30,10 +31,13 @@ struct ProbeView: View {
                         if engine.probeRunning { ProgressView().padding(.trailing, 6) }
                         Text(engine.probeStatus).font(.subheadline)
                     }
-                    Button("Re-run Hardware, Memory & NVMe Probe") {
+                    Button("Run Hardware, Memory & NVMe Probe") {
                         engine.runFullAutoProbe()
                     }
                     .disabled(engine.probeRunning)
+                    Text("Runs on demand so normal app launch opens directly into Chat.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 if let p = engine.probe {
@@ -102,6 +106,7 @@ struct ModelsView: View {
                         Text("4,096").tag(UInt32(4096))
                         Text("8,192").tag(UInt32(8192))
                         Text("16,384").tag(UInt32(16384))
+                        Text("32,768").tag(UInt32(32768))
                     }
                     Picker("Max Output Tokens", selection: $engine.maxNewTokens) {
                         Text("512").tag(UInt32(512))
@@ -114,15 +119,17 @@ struct ModelsView: View {
                     Picker("GPU Expert Cache", selection: $engine.expertCacheMB) {
                         Text("Auto (from Jetsam headroom)").tag(UInt32(0))
                         Text("256 MiB (minimal)").tag(UInt32(256))
-                        Text("384 MiB (iPhone safe)").tag(UInt32(384))
+                        Text("384 MiB (safe)").tag(UInt32(384))
                         Text("512 MiB").tag(UInt32(512))
                         Text("768 MiB").tag(UInt32(768))
                         Text("1,024 MiB").tag(UInt32(1024))
                         Text("1,536 MiB").tag(UInt32(1536))
-                        Text("2,048 MiB (iPad 16 GB)").tag(UInt32(2048))
+                        Text("2,048 MiB").tag(UInt32(2048))
                         Text("3,072 MiB").tag(UInt32(3072))
                         Text("4,096 MiB").tag(UInt32(4096))
                         Text("6,144 MiB").tag(UInt32(6144))
+                        Text("8,192 MiB").tag(UInt32(8192))
+                        Text("10,240 MiB").tag(UInt32(10240))
                     }
                     Picker("Vision Detail Budget", selection: $engine.visionMaxTokens) {
                         Text("64 tokens (fastest, ~256px)").tag(UInt32(64))
@@ -130,7 +137,15 @@ struct ModelsView: View {
                         Text("192 tokens (balanced, ~448px)").tag(UInt32(192))
                         Text("256 tokens (high detail, ~512px)").tag(UInt32(256))
                     }
+                    Toggle("Auto-Load Last Model on Launch", isOn: $engine.autoLoadLastModel)
+                    Toggle("Auto-Compact Context at 85%", isOn: $engine.autoCompactEnabled)
                     Toggle("OTF Q8 Decode Backbone", isOn: $engine.useQ8Backbone)
+                    if engine.loadedModelName != nil {
+                        Button("Reload Model with Current Settings") {
+                            engine.reloadCurrentModel()
+                        }
+                        .disabled(engine.isGenerating || engine.isLoadingModel)
+                    }
                 }
 
                 Section("Tools & Voice") {
@@ -235,9 +250,13 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var allowNextNewline = false
     @State private var attachedImage: UIImage?
+    @State private var attachedDocument: AttachedDocument?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showPhotoPicker = false
     @State private var showCamera = false
+    @State private var showDocumentPicker = false
+    @State private var showChatHistory = false
+    @State private var copiedMessageId: UUID?
     @State private var isPinnedToBottom = true
     @State private var isUserScrolling = false
 
@@ -246,19 +265,62 @@ struct ChatView: View {
         return last.content.count + last.thinking.count + last.toolRecords.count * 1024 + last.statsLine.count
     }
 
+    private var contextFillFraction: Double {
+        guard engine.currentContextCapacity > 0 else { return 0 }
+        return min(1.0, Double(engine.currentContextPos) / Double(engine.currentContextCapacity))
+    }
+
+    private var contextBarColor: Color {
+        if contextFillFraction >= 0.85 { return .red }
+        if contextFillFraction >= 0.65 { return .orange }
+        return .blue
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if !engine.liveHud.isEmpty {
-                    Text(engine.liveHud)
-                        .font(.system(.caption2, design: .monospaced))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity)
-                        .background(.ultraThinMaterial)
+                    VStack(spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(engine.liveHud)
+                                .font(.system(.caption2, design: .monospaced))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                            if !engine.compactedSummary.isEmpty {
+                                Text("Compacted")
+                                    .font(.system(.caption2, design: .rounded).bold())
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.purple.opacity(0.2))
+                                    .foregroundStyle(.purple)
+                                    .clipShape(Capsule())
+                            }
+                        }
+                        if engine.currentContextCapacity > 0 {
+                            ProgressView(value: contextFillFraction)
+                                .tint(contextBarColor)
+                                .scaleEffect(y: 0.6, anchor: .center)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity)
+                    .background(.ultraThinMaterial)
                 }
 
-                if engine.loadedModelName == nil {
+                if engine.isLoadingModel {
+                    VStack(spacing: 8) {
+                        ProgressView(value: Double(engine.loadProgress))
+                        Text("Loading \(engine.loadDetail) (\(engine.loadStage))...")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity)
+                    .background(Color.secondary.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .padding()
+                } else if engine.loadedModelName == nil {
                     VStack(spacing: 10) {
                         Text("No model loaded yet")
                             .font(.headline)
@@ -283,12 +345,39 @@ struct ChatView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(engine.messages) { msg in
                                 VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
+                                    HStack(spacing: 12) {
                                         Text(msg.role == "user" ? "You" : (engine.loadedModelName ?? "Qwen4"))
                                             .font(.caption.bold())
                                             .foregroundStyle(msg.role == "user" ? .blue : .green)
                                         Spacer()
                                         if msg.role == "assistant", !msg.content.isEmpty {
+                                            Button {
+                                                UIPasteboard.general.string = msg.content
+                                                copiedMessageId = msg.id
+                                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                                    if copiedMessageId == msg.id { copiedMessageId = nil }
+                                                }
+                                            } label: {
+                                                Image(systemName: copiedMessageId == msg.id ? "checkmark" : "doc.on.doc")
+                                                    .font(.caption)
+                                                    .foregroundStyle(copiedMessageId == msg.id ? .green : .secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("Copy message")
+
+                                            if msg.id == engine.messages.last?.id && !engine.isGenerating {
+                                                Button {
+                                                    voice.stopSpeaking()
+                                                    engine.regenerateLastMessage(voice: voice)
+                                                } label: {
+                                                    Image(systemName: "arrow.clockwise")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                                .buttonStyle(.plain)
+                                                .accessibilityLabel("Regenerate reply")
+                                            }
+
                                             Button {
                                                 if voice.isSpeaking {
                                                     voice.stopSpeaking()
@@ -302,6 +391,16 @@ struct ChatView: View {
                                             .buttonStyle(.plain)
                                             .foregroundStyle(.secondary)
                                         }
+                                    }
+
+                                    if let att = msg.attachmentTitle, !att.isEmpty {
+                                        Label(att, systemImage: "doc.text.fill")
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.blue.opacity(0.15))
+                                            .foregroundStyle(.blue)
+                                            .clipShape(Capsule())
                                     }
 
                                     if let img = msg.image {
@@ -363,6 +462,18 @@ struct ChatView: View {
                                         Text(msg.statsLine)
                                             .font(.system(.caption2, design: .monospaced))
                                             .foregroundStyle(.secondary)
+                                    }
+
+                                    if msg.role == "assistant" && msg.hitMaxOutput && msg.id == engine.messages.last?.id && !engine.isGenerating {
+                                        Button {
+                                            engine.continueLastMessage(voice: voice)
+                                        } label: {
+                                            Label("Continue Writing", systemImage: "arrow.right.circle.fill")
+                                                .font(.caption.bold())
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+                                        .padding(.top, 2)
                                     }
                                 }
                                 .padding(10)
@@ -506,12 +617,59 @@ struct ChatView: View {
                     .background(.ultraThinMaterial)
                 }
 
+                if let doc = attachedDocument {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.text.fill")
+                            .font(.title3)
+                            .foregroundStyle(.blue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(doc.filename)
+                                .font(.caption.bold())
+                                .lineLimit(1)
+                            let pagesPart = doc.pageCount.map { "\($0)p, " } ?? ""
+                            let truncPart = doc.wasTruncated ? " (trimmed)" : ""
+                            Text("\(pagesPart)~\(doc.estimatedTokens) tok\(truncPart)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            attachedDocument = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial)
+                }
+
                 composerBar
             }
             .navigationTitle(engine.loadedModelName == nil ? "TensorFold Chat" : "Qwen4-35B")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showChatHistory = true
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                    }
+                    .disabled(engine.isGenerating)
+                    .accessibilityLabel("Chat History")
+                }
+
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        voice.stopSpeaking()
+                        engine.startNewChat(saveCurrent: true)
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .disabled(engine.isGenerating || engine.messages.isEmpty)
+                    .accessibilityLabel("New Chat")
+
                     Menu {
                         Picker("Max Output Tokens", selection: $engine.maxNewTokens) {
                             Text("512 tokens").tag(UInt32(512))
@@ -523,6 +681,21 @@ struct ChatView: View {
                         }
                         Divider()
                         Toggle("Thinking Mode", isOn: $engine.enableThinking)
+                        Toggle("On-Device Tools", isOn: $engine.toolsEnabled)
+                        Toggle("Auto-Compact at 85%", isOn: $engine.autoCompactEnabled)
+                        Divider()
+                        Button {
+                            engine.compactHistoryNow()
+                        } label: {
+                            Label("Compact History Now", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .disabled(engine.isGenerating || engine.loadedModelName == nil || engine.messages.count < 2)
+
+                        if !engine.messages.isEmpty {
+                            ShareLink(item: engine.currentThreadMarkdown()) {
+                                Label("Export Chat as Markdown", systemImage: "square.and.arrow.up")
+                            }
+                        }
                     } label: {
                         Image(systemName: "slider.horizontal.3")
                     }
@@ -539,20 +712,35 @@ struct ChatView: View {
                             .foregroundStyle(voice.autoSpeakEnabled || voice.isSpeaking ? .blue : .secondary)
                     }
                     .accessibilityLabel("Toggle Voice Output")
-
-                    Button {
-                        engine.toolsEnabled.toggle()
-                    } label: {
-                        Image(systemName: engine.toolsEnabled ? "wrench.and.screwdriver.fill" : "wrench.and.screwdriver")
-                            .foregroundStyle(engine.toolsEnabled ? .orange : .secondary)
+                }
+            }
+            .sheet(isPresented: $showChatHistory) {
+                ChatHistorySheet(isPresented: $showChatHistory)
+                    .environmentObject(engine)
+                    .environmentObject(voice)
+            }
+            .fileImporter(
+                isPresented: $showDocumentPicker,
+                allowedContentTypes: [.pdf, .plainText, .utf8PlainText, .sourceCode, .json, .commaSeparatedText],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    Task {
+                        let extracted = await Task.detached(priority: .userInitiated) {
+                            DocumentExtractor.extract(from: url)
+                        }.value
+                        await MainActor.run {
+                            if let doc = extracted {
+                                attachedDocument = doc
+                            } else {
+                                engine.lastError = "Could not extract text from \(url.lastPathComponent)."
+                            }
+                        }
                     }
-                    .accessibilityLabel("Toggle Tools")
-
-                    Button("Clear") {
-                        voice.stopSpeaking()
-                        engine.resetConversation()
-                    }
-                    .disabled(engine.isGenerating || engine.messages.isEmpty)
+                case .failure(let err):
+                    engine.lastError = "File pick failed: \(err.localizedDescription)"
                 }
             }
             .fullScreenCover(isPresented: $showCamera, onDismiss: {
@@ -601,7 +789,7 @@ struct ChatView: View {
 
     private var canSendCurrentDraft: Bool {
         engine.loadedModelName != nil && !engine.isGenerating &&
-            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedImage != nil)
+            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || attachedImage != nil || attachedDocument != nil)
     }
 
     private var composerBar: some View {
@@ -623,10 +811,16 @@ struct ChatView: View {
                 } label: {
                     Label("Choose Photo", systemImage: "photo.on.rectangle")
                 }
+                Divider()
+                Button {
+                    showDocumentPicker = true
+                } label: {
+                    Label("Attach PDF / Text File", systemImage: "doc.badge.plus")
+                }
             } label: {
-                Image(systemName: attachedImage != nil ? "camera.fill" : "plus.circle")
+                Image(systemName: (attachedImage != nil || attachedDocument != nil) ? "paperclip.circle.fill" : "plus.circle")
                     .font(.title3)
-                    .foregroundStyle(engine.modelHasVision ? .blue : .secondary)
+                    .foregroundStyle(.blue)
             }
             .disabled(engine.loadedModelName == nil || engine.isGenerating)
 
@@ -727,8 +921,101 @@ struct ChatView: View {
         isPinnedToBottom = true
         let prompt = draft
         let img = attachedImage
+        let doc = attachedDocument
         draft = ""
         attachedImage = nil
-        engine.sendPrompt(prompt, image: img, voice: voice)
+        attachedDocument = nil
+        engine.sendPrompt(prompt, image: img, document: doc, voice: voice)
+    }
+}
+
+struct ChatHistorySheet: View {
+    @EnvironmentObject var engine: EngineManager
+    @EnvironmentObject var voice: VoiceManager
+    @Binding var isPresented: Bool
+    @State private var searchText = ""
+
+    private var filteredThreads: [ChatThread] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return engine.threads }
+        return engine.threads.filter { thread in
+            if thread.title.lowercased().contains(q) { return true }
+            return thread.messages.contains { $0.content.lowercased().contains(q) }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if filteredThreads.isEmpty {
+                    Text(searchText.isEmpty ? "No saved chats yet. Start a conversation and it saves automatically." : "No matching chats.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(filteredThreads) { thread in
+                        Button {
+                            voice.stopSpeaking()
+                            engine.selectThread(thread)
+                            isPresented = false
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(thread.title)
+                                            .font(.subheadline.bold())
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        if thread.id == engine.activeThreadId {
+                                            Text("Active")
+                                                .font(.caption2.bold())
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Color.blue.opacity(0.15))
+                                                .foregroundStyle(.blue)
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                    HStack(spacing: 6) {
+                                        Text("\(thread.messages.count) msgs")
+                                        Text(thread.updatedAt, style: .relative)
+                                        if !thread.compactedSummary.isEmpty {
+                                            Text("Compacted")
+                                                .foregroundStyle(.purple)
+                                        }
+                                    }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                engine.deleteThread(thread)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $searchText, prompt: "Search chats")
+            .navigationTitle("Chats")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Close") { isPresented = false }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        voice.stopSpeaking()
+                        engine.startNewChat(saveCurrent: true)
+                        isPresented = false
+                    } label: {
+                        Label("New Chat", systemImage: "square.and.pencil")
+                    }
+                }
+            }
+        }
     }
 }

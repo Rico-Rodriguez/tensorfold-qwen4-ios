@@ -9,8 +9,8 @@ struct ParsedToolCall: Identifiable {
     let arguments: [String: String]
 }
 
-struct ToolExecutionRecord: Identifiable {
-    let id = UUID()
+struct ToolExecutionRecord: Identifiable, Codable {
+    var id = UUID()
     let name: String
     let argumentsSummary: String
     let output: String

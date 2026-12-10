@@ -14,6 +14,7 @@
 		AA0000070000000000000001 /* ToolRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000090000000000000001 /* ToolRuntime.swift */; };
 		AA0000080000000000000001 /* CameraPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000100000000000000001 /* CameraPicker.swift */; };
 		AA0000090000000000000001 /* MarkdownMessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000110000000000000001 /* MarkdownMessageView.swift */; };
+		AA0000100000000000000001 /* ChatStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000120000000000000001 /* ChatStore.swift */; };
 		AA0000040000000000000001 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Metal.framework */; };
 		AA0000050000000000000001 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* Foundation.framework */; };
 /* End PBXBuildFile section */
@@ -26,6 +27,8 @@
 		BB0000090000000000000001 /* ToolRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolRuntime.swift; sourceTree = "<group>"; };
 		BB0000100000000000000001 /* CameraPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPicker.swift; sourceTree = "<group>"; };
 		BB0000110000000000000001 /* MarkdownMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownMessageView.swift; sourceTree = "<group>"; };
+		BB0000120000000000000001 /* ChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatStore.swift; sourceTree = "<group>"; };
+		BB0000130000000000000001 /* TensorFoldQwen4.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TensorFoldQwen4.entitlements; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* BridgingHeader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BridgingHeader.h; sourceTree = "<group>"; };
 		BB0000050000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000060000000000000001 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
@@ -65,6 +68,8 @@
 				BB0000090000000000000001 /* ToolRuntime.swift */,
 				BB0000100000000000000001 /* CameraPicker.swift */,
 				BB0000110000000000000001 /* MarkdownMessageView.swift */,
+				BB0000120000000000000001 /* ChatStore.swift */,
+				BB00001300000000000001 /* TensorFoldQwen4.entitlements */,
 				BB0000040000000000000001 /* BridgingHeader.h */,
 				BB0000050000000000000001 /* Info.plist */,
 			);
@@ -152,6 +157,7 @@
 				AA0000070000000000000001 /* ToolRuntime.swift in Sources */,
 				AA0000080000000000000001 /* CameraPicker.swift in Sources */,
 				AA0000090000000000000001 /* MarkdownMessageView.swift in Sources */,
+				AA0000100000000000000001 /* ChatStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -189,8 +195,9 @@
 		FF0000200000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = TensorFoldQwen4/TensorFoldQwen4.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
@@ -202,7 +209,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/../build/ios-lib",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ltensorfold_qwen4_ios",
@@ -219,8 +226,9 @@
 		FF0000210000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = TensorFoldQwen4/TensorFoldQwen4.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
@@ -232,7 +240,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/../build/ios-lib",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ltensorfold_qwen4_ios",

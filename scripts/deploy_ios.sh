@@ -10,7 +10,7 @@ if [[ -z "$DEVICE_ID" ]]; then
   echo "Usage: $0 <device-udid> <apple-team-id> [unique-bundle-id]"
   echo ""
   echo "Example (for your own Apple ID):"
-  echo "  $0 00008150-XXXXXXXXXXXX YOURTEAMID com.yourname.tensorfold-qwen4"
+  echo "  $0 00000000-XXXXXXXXXXXX YOURTEAMID com.yourname.tensorfold-qwen4"
   echo ""
   echo "Connected devices:"
   xcrun devicectl list devices
@@ -40,6 +40,9 @@ if [[ -n "$TEAM_ID" ]]; then
 fi
 if [[ -n "$BUNDLE_ID" ]]; then
   XCODE_ARGS+=("PRODUCT_BUNDLE_IDENTIFIER=$BUNDLE_ID")
+fi
+if [[ "${FREE_SIGNING:-0}" == "1" ]]; then
+  XCODE_ARGS+=("CODE_SIGN_ENTITLEMENTS=")
 fi
 
 if ! xcodebuild "${XCODE_ARGS[@]}" build; then

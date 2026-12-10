@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import SwiftUI
 import UIKit
 import os
 
@@ -52,13 +53,43 @@ struct FullProbeReceipt: Codable {
 }
 
 struct ChatMessage: Identifiable {
-    let id = UUID()
+    let id: UUID
     let role: String
     var image: UIImage? = nil
+    var imageFilename: String? = nil
+    var attachmentTitle: String? = nil
+    var attachedText: String? = nil
     var thinking: String = ""
     var content: String = ""
     var toolRecords: [ToolExecutionRecord] = []
     var statsLine: String = ""
+    var hitMaxOutput: Bool = false
+
+    init(
+        id: UUID = UUID(),
+        role: String,
+        image: UIImage? = nil,
+        imageFilename: String? = nil,
+        attachmentTitle: String? = nil,
+        attachedText: String? = nil,
+        thinking: String = "",
+        content: String = "",
+        toolRecords: [ToolExecutionRecord] = [],
+        statsLine: String = "",
+        hitMaxOutput: Bool = false
+    ) {
+        self.id = id
+        self.role = role
+        self.image = image
+        self.imageFilename = imageFilename
+        self.attachmentTitle = attachmentTitle
+        self.attachedText = attachedText
+        self.thinking = thinking
+        self.content = content
+        self.toolRecords = toolRecords
+        self.statsLine = statsLine
+        self.hitMaxOutput = hitMaxOutput
+    }
 }
 
 struct LocalModelInfo: Identifiable {
@@ -245,22 +276,29 @@ final class EngineManager: ObservableObject {
     @Published var loadDetail = ""
     @Published var lastError: String?
 
-    @Published var selectedTab: Int = 0
-    @Published var contextLength: UInt32 = 4096
-    @Published var expertCacheMB: UInt32 = 0 // 0 = auto
-    @Published var useQ8Backbone: Bool = false
+    @Published var selectedTab: Int = 2
+    @Published var contextLength: UInt32 = 8192 { didSet { persistSettings() } }
+    @Published var expertCacheMB: UInt32 = 0 { didSet { persistSettings() } } // 0 = auto
+    @Published var useQ8Backbone: Bool = false { didSet { persistSettings() } }
+    @Published var autoLoadLastModel: Bool = true { didSet { persistSettings() } }
+    @Published var autoCompactEnabled: Bool = true { didSet { persistSettings() } }
 
-    @Published var toolsEnabled: Bool = true
-    @Published var allowWebFetch: Bool = false
-    @Published var visionMaxTokens: UInt32 = 128
+    @Published var toolsEnabled: Bool = true { didSet { persistSettings() } }
+    @Published var allowWebFetch: Bool = false { didSet { persistSettings() } }
+    @Published var visionMaxTokens: UInt32 = 128 { didSet { persistSettings() } }
 
+    @Published var threads: [ChatThread] = []
+    @Published var activeThreadId: UUID = UUID()
+    @Published var compactedSummary: String = ""
     @Published var messages: [ChatMessage] = []
     @Published var isGenerating = false
     @Published var statusBanner = ""
-    @Published var enableThinking = false
-    @Published var temperature: Float = 0.7
-    @Published var maxNewTokens: UInt32 = 4096
+    @Published var enableThinking = false { didSet { persistSettings() } }
+    @Published var temperature: Float = 0.7 { didSet { persistSettings() } }
+    @Published var maxNewTokens: UInt32 = 4096 { didSet { persistSettings() } }
     @Published var liveHud = ""
+    @Published var currentContextPos: UInt32 = 0
+    @Published var currentContextCapacity: UInt32 = 0
 
     @Published var hfRepoId = "BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS"
     @Published var downloadURLText = ""
@@ -270,9 +308,32 @@ final class EngineManager: ObservableObject {
 
     private var handle: OpaquePointer?
     private var hasActiveConversation = false
+    private var needsContextReplay = false
+    private var compactedThroughCount = 0
+    private var wasCacheSuspendedForBackground = false
+    private var isRestoringSettings = false
+    private var activeThreadCreatedAt = Date()
+    private var lastLoadedModelName: String?
+    private var memoryWarningObserver: NSObjectProtocol?
     private var activeTokenBox: TokenCallbackBox?
     private var activeDownloadTask: Task<Void, Never>?
     private let workQueue = BigStackExecutor(name: "org.bobclawblaw.tensorfold.engine", stackSize: 8 * 1024 * 1024)
+    private lazy var chatStore = ChatStore(documentsURL: documentsURL)
+
+    private enum PrefKey {
+        static let contextLength = "tf.contextLength"
+        static let maxNewTokens = "tf.maxNewTokens"
+        static let expertCacheMB = "tf.expertCacheMB"
+        static let useQ8Backbone = "tf.useQ8Backbone"
+        static let visionMaxTokens = "tf.visionMaxTokens"
+        static let toolsEnabled = "tf.toolsEnabled"
+        static let allowWebFetch = "tf.allowWebFetch"
+        static let enableThinking = "tf.enableThinking"
+        static let temperature = "tf.temperature"
+        static let autoLoadLastModel = "tf.autoLoadLastModel"
+        static let autoCompactEnabled = "tf.autoCompactEnabled"
+        static let lastLoadedModelName = "tf.lastLoadedModelName"
+    }
 
     var documentsURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -285,8 +346,272 @@ final class EngineManager: ObservableObject {
     }
 
     init() {
+        restoreSettings()
         refreshLocalModels()
-        runFullAutoProbe()
+        loadSavedThreadsOnStartup()
+
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleMemoryWarning()
+            }
+        }
+
+        if localModels.isEmpty {
+            selectedTab = 1
+        } else {
+            selectedTab = 2
+            if autoLoadLastModel {
+                let target = localModels.first(where: { $0.name == lastLoadedModelName })
+                    ?? (localModels.count == 1 ? localModels.first : nil)
+                if let model = target {
+                    loadModel(model)
+                }
+            }
+        }
+    }
+
+    private func restoreSettings() {
+        isRestoringSettings = true
+        defer { isRestoringSettings = false }
+        let d = UserDefaults.standard
+        if d.object(forKey: PrefKey.contextLength) != nil {
+            let v = UInt32(d.integer(forKey: PrefKey.contextLength))
+            if v >= 2048 { contextLength = v }
+        }
+        if d.object(forKey: PrefKey.maxNewTokens) != nil {
+            let v = UInt32(d.integer(forKey: PrefKey.maxNewTokens))
+            if v >= 512 { maxNewTokens = v }
+        }
+        if d.object(forKey: PrefKey.expertCacheMB) != nil {
+            expertCacheMB = UInt32(max(0, d.integer(forKey: PrefKey.expertCacheMB)))
+        }
+        if d.object(forKey: PrefKey.visionMaxTokens) != nil {
+            let v = UInt32(d.integer(forKey: PrefKey.visionMaxTokens))
+            if v >= 64 { visionMaxTokens = v }
+        }
+        if d.object(forKey: PrefKey.useQ8Backbone) != nil { useQ8Backbone = d.bool(forKey: PrefKey.useQ8Backbone) }
+        if d.object(forKey: PrefKey.toolsEnabled) != nil { toolsEnabled = d.bool(forKey: PrefKey.toolsEnabled) }
+        if d.object(forKey: PrefKey.allowWebFetch) != nil { allowWebFetch = d.bool(forKey: PrefKey.allowWebFetch) }
+        if d.object(forKey: PrefKey.enableThinking) != nil { enableThinking = d.bool(forKey: PrefKey.enableThinking) }
+        if d.object(forKey: PrefKey.temperature) != nil { temperature = d.float(forKey: PrefKey.temperature) }
+        if d.object(forKey: PrefKey.autoLoadLastModel) != nil { autoLoadLastModel = d.bool(forKey: PrefKey.autoLoadLastModel) }
+        if d.object(forKey: PrefKey.autoCompactEnabled) != nil { autoCompactEnabled = d.bool(forKey: PrefKey.autoCompactEnabled) }
+        lastLoadedModelName = d.string(forKey: PrefKey.lastLoadedModelName)
+    }
+
+    private func persistSettings() {
+        guard !isRestoringSettings else { return }
+        let d = UserDefaults.standard
+        d.set(Int(contextLength), forKey: PrefKey.contextLength)
+        d.set(Int(maxNewTokens), forKey: PrefKey.maxNewTokens)
+        d.set(Int(expertCacheMB), forKey: PrefKey.expertCacheMB)
+        d.set(Int(visionMaxTokens), forKey: PrefKey.visionMaxTokens)
+        d.set(useQ8Backbone, forKey: PrefKey.useQ8Backbone)
+        d.set(toolsEnabled, forKey: PrefKey.toolsEnabled)
+        d.set(allowWebFetch, forKey: PrefKey.allowWebFetch)
+        d.set(enableThinking, forKey: PrefKey.enableThinking)
+        d.set(temperature, forKey: PrefKey.temperature)
+        d.set(autoLoadLastModel, forKey: PrefKey.autoLoadLastModel)
+        d.set(autoCompactEnabled, forKey: PrefKey.autoCompactEnabled)
+        if let name = lastLoadedModelName {
+            d.set(name, forKey: PrefKey.lastLoadedModelName)
+        }
+    }
+
+    private func loadSavedThreadsOnStartup() {
+        threads = chatStore.loadAllThreads()
+        if let latest = threads.first {
+            applyLoadedThread(latest)
+        } else {
+            activeThreadId = UUID()
+            activeThreadCreatedAt = Date()
+            messages = []
+            compactedSummary = ""
+            compactedThroughCount = 0
+            needsContextReplay = false
+        }
+    }
+
+    private func applyLoadedThread(_ thread: ChatThread) {
+        activeThreadId = thread.id
+        activeThreadCreatedAt = thread.createdAt
+        compactedSummary = thread.compactedSummary
+        messages = thread.messages.map { pm in
+            ChatMessage(
+                id: pm.id,
+                role: pm.role,
+                image: chatStore.loadImage(named: pm.imageFilename),
+                imageFilename: pm.imageFilename,
+                attachmentTitle: pm.attachmentTitle,
+                thinking: pm.thinking,
+                content: pm.content,
+                toolRecords: pm.toolRecords,
+                statsLine: pm.statsLine,
+                hitMaxOutput: pm.hitMaxOutput
+            )
+        }
+        compactedThroughCount = compactedSummary.isEmpty ? 0 : max(0, messages.count - 4)
+        hasActiveConversation = false
+        needsContextReplay = !messages.isEmpty
+    }
+
+    func persistActiveThread() {
+        guard !messages.isEmpty else { return }
+        var persisted: [PersistedMessage] = []
+        persisted.reserveCapacity(messages.count)
+        for idx in messages.indices {
+            if messages[idx].imageFilename == nil, let img = messages[idx].image {
+                messages[idx].imageFilename = chatStore.saveImage(img, messageId: messages[idx].id)
+            }
+            let m = messages[idx]
+            persisted.append(PersistedMessage(
+                id: m.id,
+                role: m.role,
+                content: m.content,
+                thinking: m.thinking,
+                toolRecords: m.toolRecords,
+                statsLine: m.statsLine,
+                hitMaxOutput: m.hitMaxOutput,
+                imageFilename: m.imageFilename,
+                attachmentTitle: m.attachmentTitle
+            ))
+        }
+        let thread = ChatThread(
+            id: activeThreadId,
+            title: ChatStore.deriveTitle(from: messages),
+            createdAt: activeThreadCreatedAt,
+            updatedAt: Date(),
+            compactedSummary: compactedSummary,
+            messages: persisted
+        )
+        chatStore.saveThread(thread)
+        if let existingIdx = threads.firstIndex(where: { $0.id == thread.id }) {
+            threads[existingIdx] = thread
+        } else {
+            threads.insert(thread, at: 0)
+        }
+        threads.sort { $0.updatedAt > $1.updatedAt }
+    }
+
+    func currentThreadMarkdown() -> String {
+        let persisted = messages.map { m in
+            PersistedMessage(
+                id: m.id,
+                role: m.role,
+                content: m.content,
+                thinking: m.thinking,
+                toolRecords: m.toolRecords,
+                statsLine: m.statsLine,
+                hitMaxOutput: m.hitMaxOutput,
+                imageFilename: m.imageFilename,
+                attachmentTitle: m.attachmentTitle
+            )
+        }
+        return ChatThread(
+            id: activeThreadId,
+            title: ChatStore.deriveTitle(from: messages),
+            createdAt: activeThreadCreatedAt,
+            updatedAt: Date(),
+            compactedSummary: compactedSummary,
+            messages: persisted
+        ).toMarkdown()
+    }
+
+    func selectThread(_ thread: ChatThread) {
+        guard !isGenerating else { return }
+        if thread.id == activeThreadId { return }
+        persistActiveThread()
+        applyLoadedThread(thread)
+        lastError = nil
+        if let h = handle {
+            workQueue.async {
+                _ = tf_qwen4_reset(h)
+            }
+        }
+        refreshStats()
+    }
+
+    func deleteThread(_ thread: ChatThread) {
+        guard !isGenerating else { return }
+        chatStore.deleteThread(thread)
+        threads.removeAll { $0.id == thread.id }
+        if thread.id == activeThreadId {
+            startNewChat(saveCurrent: false)
+        }
+    }
+
+    func startNewChat(saveCurrent: Bool = true) {
+        guard !isGenerating else { return }
+        if saveCurrent {
+            persistActiveThread()
+        }
+        activeThreadId = UUID()
+        activeThreadCreatedAt = Date()
+        messages.removeAll()
+        compactedSummary = ""
+        compactedThroughCount = 0
+        lastError = nil
+        hasActiveConversation = false
+        needsContextReplay = false
+        if let h = handle {
+            workQueue.async {
+                _ = tf_qwen4_reset(h)
+            }
+        }
+        refreshStats()
+    }
+
+    func handleScenePhaseChange(_ phase: ScenePhase) {
+        switch phase {
+        case .background:
+            persistActiveThread()
+            guard !isGenerating, let h = handle else { return }
+            wasCacheSuspendedForBackground = true
+            logBreadcrumb("bg_suspend_begin")
+            workQueue.async {
+                tf_qwen4_suspend_cache(h)
+                DispatchQueue.main.async {
+                    self.logBreadcrumb("bg_suspend_done")
+                    self.refreshStats()
+                }
+            }
+        case .active:
+            guard wasCacheSuspendedForBackground, !isGenerating, let h = handle else { return }
+            wasCacheSuspendedForBackground = false
+            logBreadcrumb("fg_resume_begin")
+            workQueue.async {
+                _ = tf_qwen4_resume_cache(h)
+                DispatchQueue.main.async {
+                    self.logBreadcrumb("fg_resume_done")
+                    self.refreshStats()
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleMemoryWarning() {
+        persistActiveThread()
+        guard !isGenerating, let h = handle else { return }
+        wasCacheSuspendedForBackground = true
+        logBreadcrumb("mem_warning_suspend")
+        workQueue.async {
+            tf_qwen4_suspend_cache(h)
+            DispatchQueue.main.async {
+                self.refreshStats()
+            }
+        }
+    }
+
+    func reloadCurrentModel() {
+        guard !isGenerating, !isLoadingModel, let name = loadedModelName,
+              let model = localModels.first(where: { $0.name == name }) else { return }
+        loadModel(model)
     }
 
     func runFullAutoProbe() {
@@ -473,8 +798,12 @@ final class EngineManager: ObservableObject {
                 if rc == 0, let h = newHandle {
                     self.handle = h
                     self.loadedModelName = model.name
+                    self.lastLoadedModelName = model.name
+                    self.persistSettings()
                     self.modelHasVision = hasVis
                     self.hasActiveConversation = false
+                    self.needsContextReplay = !self.messages.isEmpty
+                    self.wasCacheSuspendedForBackground = false
                     self.loadDetail = hasVis ? "Loaded (Vision Ready)" : "Loaded"
                     self.selectedTab = 2
                     self.refreshStats()
@@ -502,21 +831,243 @@ final class EngineManager: ObservableObject {
                     cacheInfo = ""
                 }
                 let ctxInfo = "ctx \(st.current_pos)/\(st.context_capacity)"
+                let curPos = st.current_pos
+                let ctxCap = st.context_capacity
                 DispatchQueue.main.async {
+                    self.currentContextPos = curPos
+                    self.currentContextCapacity = ctxCap
                     self.liveHud = String(format: "Metal %.2fG | Foot %.2fG | Avail %.2fG | %@ | %@", metalGiB, footGiB, availGiB, cacheInfo, ctxInfo)
                 }
             }
         }
     }
 
-    func sendPrompt(_ text: String, image: UIImage? = nil, voice: VoiceManager? = nil) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (!trimmed.isEmpty || image != nil), !isGenerating, let h = handle else { return }
+    private func buildSystemPrompt(useTools: Bool, allowWeb: Bool, summary: String) -> String {
+        var sys = ToolRuntime.systemPrompt(
+            basePrompt: "You are Qwen4, a helpful local multimodal AI assistant running natively on Apple Silicon. Be accurate, clear, and natural.",
+            toolsEnabled: useTools,
+            allowWebFetch: allowWeb
+        )
+        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSummary.isEmpty {
+            sys += "\n\nConversation summary so far:\n\(trimmedSummary)"
+        }
+        return sys
+    }
 
-        let userPrompt = trimmed.isEmpty ? "Describe this image in detail." : trimmed
-        messages.append(ChatMessage(role: "user", image: image, content: userPrompt))
-        let assistantIdx = messages.count
-        messages.append(ChatMessage(role: "assistant"))
+    private func formatMessageForPrompt(_ msg: ChatMessage, maxChars: Int) -> String {
+        var body = msg.content
+        if let att = msg.attachedText, !att.isEmpty {
+            let title = msg.attachmentTitle ?? "document"
+            body = "[Attached file: \(title)]\n\(att)\n\n\(body)"
+        }
+        if body.count > maxChars {
+            return String(body.prefix(maxChars)) + "\n...[truncated]"
+        }
+        return body
+    }
+
+    private func buildReplayPrompt(
+        priorMessages: [ChatMessage],
+        summary: String,
+        sys: String,
+        nextUserText: String,
+        mediaTag: String,
+        thinkOpen: String,
+        contextCapacity: UInt32
+    ) -> String {
+        // Reserve room for system prompt, next user turn, and generation headroom.
+        let budgetChars = max(2048, Int(contextCapacity) * 3 - sys.count - nextUserText.count - 2048)
+        let startIdx = min(compactedThroughCount, priorMessages.count)
+        let tailSlice = Array(priorMessages[startIdx...])
+
+        var kept: [String] = []
+        var usedChars = 0
+        for msg in tailSlice.reversed() {
+            let text = formatMessageForPrompt(msg, maxChars: max(1024, budgetChars / 2))
+            let block: String
+            if msg.role == "user" {
+                block = "<|im_start|>user\n\(text)<|im_end|>\n"
+            } else {
+                block = "<|im_start|>assistant\n<think>\n\n</think>\n\n\(text)<|im_end|>\n"
+            }
+            if usedChars + block.count > budgetChars && !kept.isEmpty {
+                break
+            }
+            kept.append(block)
+            usedChars += block.count
+        }
+        let historyBlock = kept.reversed().joined()
+        return "<|im_start|>system\n\(sys)<|im_end|>\n\(historyBlock)<|im_start|>user\n\(mediaTag)\(nextUserText)<|im_end|>\n<|im_start|>assistant\n\(thinkOpen)"
+    }
+
+    private func runCompaction(h: OpaquePointer, priorMessages: [ChatMessage], contextCapacity: UInt32, keepTail: Int) async -> Bool {
+        let cutEnd = max(0, priorMessages.count - keepTail)
+        guard cutEnd > compactedThroughCount || (cutEnd == 0 && priorMessages.count >= 2) else {
+            return false
+        }
+        let actualEnd = cutEnd > compactedThroughCount ? cutEnd : max(1, priorMessages.count - 1)
+        let slice = Array(priorMessages[min(compactedThroughCount, actualEnd)..<actualEnd])
+        guard !slice.isEmpty else { return false }
+
+        var transcriptParts: [String] = []
+        if !compactedSummary.isEmpty {
+            transcriptParts.append("Existing summary:\n\(compactedSummary)")
+        }
+        for m in slice {
+            let label = m.role == "user" ? "User" : "Assistant"
+            let body = formatMessageForPrompt(m, maxChars: 2400)
+            transcriptParts.append("\(label): \(body)")
+        }
+        let maxTranscriptChars = min(14_000, max(2_000, Int(contextCapacity) * 2))
+        var transcript = transcriptParts.joined(separator: "\n\n")
+        if transcript.count > maxTranscriptChars {
+            transcript = String(transcript.suffix(maxTranscriptChars))
+        }
+
+        let summarySys = "Summarize the following conversation factually and concisely as dense bullet points. Preserve key facts, decisions, names, numbers, file details, code, and open tasks."
+        let summaryPrompt = "<|im_start|>system\n\(summarySys)<|im_end|>\n<|im_start|>user\n\(transcript)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+
+        self.statusBanner = "Compacting earlier conversation..."
+        self.logBreadcrumb("compact_begin msgs=\(slice.count) chars=\(transcript.count)")
+
+        let sumResult: (rc: Int32, text: String) = await workQueue.run {
+            let box = TokenCallbackBox { _, _ in }
+            let opaque = Unmanaged.passRetained(box).toOpaque()
+            var stats = TfQwen4GenStats()
+            var errBuf = [CChar](repeating: 0, count: 512)
+            let rc: Int32 = summaryPrompt.withCString { cprompt in
+                var gp = TfQwen4GenParams(
+                    prompt: cprompt,
+                    system_prompt: nil,
+                    max_new_tokens: 384,
+                    temperature: 0.2,
+                    top_p: 0.9,
+                    top_k: 20,
+                    presence_penalty: 0.0,
+                    enable_thinking: 0,
+                    raw_prompt: 1,
+                    seed: 42
+                )
+                return tf_qwen4_generate_multimodal(h, &gp, nil, 0, 1, cTokenCallback, opaque, &stats, &errBuf, errBuf.count)
+            }
+            box.finish()
+            let text = box.rawAssistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+            Unmanaged<TokenCallbackBox>.fromOpaque(opaque).release()
+            _ = tf_qwen4_reset(h)
+            return (rc, text)
+        }
+
+        guard sumResult.rc == 0, !sumResult.text.isEmpty else {
+            self.logBreadcrumb("compact_failed rc=\(sumResult.rc)")
+            return false
+        }
+        self.compactedSummary = sumResult.text
+        self.compactedThroughCount = actualEnd
+        self.hasActiveConversation = false
+        self.needsContextReplay = true
+        self.persistActiveThread()
+        self.logBreadcrumb("compact_done summary_chars=\(sumResult.text.count) through=\(actualEnd)")
+        return true
+    }
+
+    func compactHistoryNow() {
+        guard !isGenerating, let h = handle, messages.count >= 2 else { return }
+        isGenerating = true
+        lastError = nil
+        UIApplication.shared.isIdleTimerDisabled = true
+        let snapshot = messages
+        Task {
+            defer {
+                UIApplication.shared.isIdleTimerDisabled = false
+                self.isGenerating = false
+                self.statusBanner = ""
+                self.refreshStats()
+            }
+            let cap = max(self.currentContextCapacity, self.contextLength)
+            let ok = await self.runCompaction(h: h, priorMessages: snapshot, contextCapacity: cap, keepTail: min(2, snapshot.count))
+            if !ok {
+                self.lastError = "Could not compact history right now."
+            }
+        }
+    }
+
+    func continueLastMessage(voice: VoiceManager? = nil) {
+        guard !isGenerating, let lastIdx = messages.indices.last, messages[lastIdx].role == "assistant" else { return }
+        messages[lastIdx].hitMaxOutput = false
+        sendPrompt(
+            "Continue seamlessly from exactly where you stopped without repeating anything you already wrote.",
+            image: nil,
+            document: nil,
+            voice: voice,
+            appendToAssistantIndex: lastIdx
+        )
+    }
+
+    func regenerateLastMessage(voice: VoiceManager? = nil) {
+        guard !isGenerating, messages.count >= 2 else { return }
+        guard messages.last?.role == "assistant" else { return }
+        let userIdx = messages.count - 2
+        guard messages[userIdx].role == "user" else { return }
+        let prevUser = messages[userIdx]
+        let doc: AttachedDocument? = if let txt = prevUser.attachedText, !txt.isEmpty {
+            AttachedDocument(filename: prevUser.attachmentTitle ?? "document", text: txt, pageCount: nil, wasTruncated: false)
+        } else {
+            nil
+        }
+        messages.removeLast(2)
+        hasActiveConversation = false
+        needsContextReplay = !messages.isEmpty
+        compactedThroughCount = min(compactedThroughCount, messages.count)
+        sendPrompt(prevUser.content, image: prevUser.image, document: doc, voice: voice)
+    }
+
+    func sendPrompt(
+        _ text: String,
+        image: UIImage? = nil,
+        document: AttachedDocument? = nil,
+        voice: VoiceManager? = nil,
+        appendToAssistantIndex: Int? = nil
+    ) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (!trimmed.isEmpty || image != nil || document != nil), !isGenerating, let h = handle else { return }
+
+        let priorMessagesSnapshot = messages
+        let defaultPrompt: String
+        if image != nil {
+            defaultPrompt = "Describe this image in detail."
+        } else if let doc = document {
+            defaultPrompt = "Summarize and analyze \(doc.filename)."
+        } else {
+            defaultPrompt = ""
+        }
+        let userPrompt = trimmed.isEmpty ? defaultPrompt : trimmed
+        let effectiveUserPrompt: String
+        if let doc = document {
+            effectiveUserPrompt = "[Attached file: \(doc.filename)]\n\(doc.text)\n\n\(userPrompt)"
+        } else {
+            effectiveUserPrompt = userPrompt
+        }
+
+        let assistantIdx: Int
+        let isContinuation = (appendToAssistantIndex != nil)
+        if let existingIdx = appendToAssistantIndex, existingIdx < messages.count {
+            assistantIdx = existingIdx
+            if !messages[assistantIdx].content.isEmpty && !messages[assistantIdx].content.hasSuffix("\n") && !messages[assistantIdx].content.hasSuffix(" ") {
+                messages[assistantIdx].content += " "
+            }
+        } else {
+            messages.append(ChatMessage(
+                role: "user",
+                image: image,
+                attachmentTitle: document?.filename,
+                attachedText: document?.text,
+                content: userPrompt
+            ))
+            assistantIdx = messages.count
+            messages.append(ChatMessage(role: "assistant"))
+        }
+
         isGenerating = true
         statusBanner = image != nil ? "Encoding photo on Metal vision tower..." : ""
         lastError = nil
@@ -530,15 +1081,17 @@ final class EngineManager: ObservableObject {
         let allowWeb = allowWebFetch
         let imgMaxTok = visionMaxTokens
         let docsURL = documentsURL
+        let allowAutoCompact = autoCompactEnabled
 
         // Convert UIImage to tight RGB bytes off the main thread inside our async Task.
         Task {
-            self.logBreadcrumb("send_begin img=\(image != nil)")
+            self.logBreadcrumb("send_begin img=\(image != nil) doc=\(document != nil) cont=\(isContinuation)")
             defer {
                 UIApplication.shared.isIdleTimerDisabled = false
                 self.isGenerating = false
                 self.statusBanner = ""
                 self.activeTokenBox = nil
+                self.persistActiveThread()
                 self.refreshStats()
                 self.logBreadcrumb("send_end")
             }
@@ -559,23 +1112,50 @@ final class EngineManager: ObservableObject {
                 }
             }
 
-            let thinkOpen = thinking ? "<think>\n" : "<think>\n\n</think>\n\n"
-            let mediaTag = (rgbPayload != nil) ? "<|vision_start|><|image_pad|><|vision_end|>" : ""
-            let isFirstTurn = !self.hasActiveConversation
+            let preStats: TfQwen4MemoryStats? = await workQueue.run {
+                var st = TfQwen4MemoryStats()
+                return tf_qwen4_stats(h, &st) == 0 ? st : nil
+            }
+            let ctxCap: UInt32 = preStats?.context_capacity ?? self.contextLength
+            let curPos: UInt32 = preStats?.current_pos ?? self.currentContextPos
+            let estIncoming = UInt32(max(16, effectiveUserPrompt.count / 3)) + (image != nil ? imgMaxTok : 0) + 128
 
-            var turnPrompt: String
-            if isFirstTurn {
-                let sys = ToolRuntime.systemPrompt(
-                    basePrompt: "You are Qwen4, a helpful local multimodal AI assistant running natively on Apple Silicon. Be accurate, clear, and natural.",
-                    toolsEnabled: useTools,
-                    allowWebFetch: allowWeb
-                )
-                turnPrompt = "<|im_start|>system\n\(sys)<|im_end|>\n<|im_start|>user\n\(mediaTag)\(userPrompt)<|im_end|>\n<|im_start|>assistant\n\(thinkOpen)"
-            } else {
-                turnPrompt = "<|im_end|>\n<|im_start|>user\n\(mediaTag)\(userPrompt)<|im_end|>\n<|im_start|>assistant\n\(thinkOpen)"
+            if allowAutoCompact && priorMessagesSnapshot.count >= 2 && ctxCap > 0 {
+                let threshold = UInt32(Double(ctxCap) * 0.85)
+                let liveOverflow = self.hasActiveConversation && !self.needsContextReplay && (curPos + estIncoming >= threshold)
+                let replayChars = self.compactedSummary.count + priorMessagesSnapshot[min(self.compactedThroughCount, priorMessagesSnapshot.count)...].reduce(0) { $0 + $1.content.count + ($1.attachedText?.count ?? 0) }
+                let replayOverflow = self.needsContextReplay && (UInt32(replayChars / 3) + estIncoming + 256 >= UInt32(Double(ctxCap) * 0.78))
+                if liveOverflow || replayOverflow {
+                    _ = await self.runCompaction(h: h, priorMessages: priorMessagesSnapshot, contextCapacity: ctxCap, keepTail: 4)
+                }
             }
 
-            var currentReset: UInt32 = isFirstTurn ? 1 : 0
+            let thinkOpen = thinking ? "<think>\n" : "<think>\n\n</think>\n\n"
+            let mediaTag = (rgbPayload != nil) ? "<|vision_start|><|image_pad|><|vision_end|>" : ""
+            let needsFullReset = !self.hasActiveConversation || self.needsContextReplay
+
+            var turnPrompt: String
+            if needsFullReset {
+                let sys = self.buildSystemPrompt(useTools: useTools, allowWeb: allowWeb, summary: self.compactedSummary)
+                if self.needsContextReplay && !priorMessagesSnapshot.isEmpty {
+                    self.statusBanner = "Restoring conversation context..."
+                    turnPrompt = self.buildReplayPrompt(
+                        priorMessages: priorMessagesSnapshot,
+                        summary: self.compactedSummary,
+                        sys: sys,
+                        nextUserText: effectiveUserPrompt,
+                        mediaTag: mediaTag,
+                        thinkOpen: thinkOpen,
+                        contextCapacity: ctxCap
+                    )
+                } else {
+                    turnPrompt = "<|im_start|>system\n\(sys)<|im_end|>\n<|im_start|>user\n\(mediaTag)\(effectiveUserPrompt)<|im_end|>\n<|im_start|>assistant\n\(thinkOpen)"
+                }
+            } else {
+                turnPrompt = "<|im_end|>\n<|im_start|>user\n\(mediaTag)\(effectiveUserPrompt)<|im_end|>\n<|im_start|>assistant\n\(thinkOpen)"
+            }
+
+            var currentReset: UInt32 = needsFullReset ? 1 : 0
             var currentImage = rgbPayload
             let maxToolRounds = 4
 
@@ -599,7 +1179,7 @@ final class EngineManager: ObservableObject {
                 let tbox = TokenCallbackBox { chunk, isThink in
                     DispatchQueue.main.async {
                         guard assistantIdx < self.messages.count else { return }
-                        if self.statusBanner.hasPrefix("Encoding") {
+                        if !self.statusBanner.isEmpty {
                             self.statusBanner = ""
                         }
                         if isThink {
@@ -673,6 +1253,8 @@ final class EngineManager: ObservableObject {
                 }
 
                 self.hasActiveConversation = true
+                self.needsContextReplay = false
+                self.wasCacheSuspendedForBackground = false
                 currentReset = 0
                 currentImage = nil
 
@@ -727,11 +1309,14 @@ final class EngineManager: ObservableObject {
                 let totalExp = aggHits + aggMisses
                 let hitPct = totalExp > 0 ? (100.0 * Double(aggHits) / Double(totalExp)) : 100.0
                 var stopSuffix = ""
+                var reachedOutputCap = false
                 if let mem = finalMemStats, mem.context_capacity > 0, mem.current_pos + 1 >= mem.context_capacity {
                     stopSuffix = " | Context full (\(mem.current_pos)/\(mem.context_capacity))"
                 } else if aggGenTok >= maxTok {
                     stopSuffix = " | Hit max output (\(maxTok) tok)"
+                    reachedOutputCap = true
                 }
+                self.messages[assistantIdx].hitMaxOutput = reachedOutputCap
                 self.messages[assistantIdx].statsLine = String(
                     format: "Prefill %u tok (%.1f tok/s) | Decode %u tok (%.1f tok/s) | Cache %.1f%% hit (%.0f ms IO) | Metal %.2f GiB%@",
                     aggPromptTok, prefillTokS,
@@ -792,6 +1377,8 @@ final class EngineManager: ObservableObject {
             let footGiB = Double(st.phys_footprint_bytes) / giB
             let cacheInfo = st.resident_all_experts != 0 ? "Experts: 100% resident" : "LRU \(st.expert_cache_slots_used)/\(st.expert_cache_slots_total)"
             let ctxInfo = "ctx \(st.current_pos)/\(st.context_capacity)"
+            self.currentContextPos = st.current_pos
+            self.currentContextCapacity = st.context_capacity
             self.liveHud = String(format: "Metal %.2fG | Foot %.2fG | Avail %.2fG | %@ | %@", metalGiB, footGiB, availGiB, cacheInfo, ctxInfo)
         }
     }
@@ -813,16 +1400,7 @@ final class EngineManager: ObservableObject {
     }
 
     func resetConversation() {
-        guard !isGenerating else { return }
-        messages.removeAll()
-        lastError = nil
-        hasActiveConversation = false
-        if let h = handle {
-            workQueue.async {
-                _ = tf_qwen4_reset(h)
-            }
-        }
-        refreshStats()
+        startNewChat(saveCurrent: true)
     }
 
     func cancelDownload() {
