@@ -1,0 +1,57 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-26
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --find codesign
+
+      - name: Fetch prebuilt engine library
+        run: ./scripts/fetch_ios_lib.sh v0.3.0
+
+      - name: Build unsigned .app
+        run: |
+          xcodebuild \
+            -project app/TensorFoldQwen4.xcodeproj \
+            -scheme TensorFoldQwen4 \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -sdk iphoneos \
+            CONFIGURATION_BUILD_DIR="$PWD/build/app" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Ad-hoc sign with entitlements
+        run: |
+          codesign --force --sign - \
+            --entitlements app/TensorFoldQwen4/TensorFoldQwen4.entitlements \
+            --timestamp=none \
+            "$PWD/build/app/TensorFoldQwen4.app"
+          codesign --verify --verbose "$PWD/build/app/TensorFoldQwen4.app" || true
+          lipo -info "$PWD/build/app/TensorFoldQwen4.app/TensorFoldQwen4"
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R "$PWD/build/app/TensorFoldQwen4.app" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload TensorFoldQwen4.ipa
+          ls -lh TensorFoldQwen4.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: TensorFoldQwen4-unsigned
+          path: TensorFoldQwen4.ipa
+          if-no-files-found: error
