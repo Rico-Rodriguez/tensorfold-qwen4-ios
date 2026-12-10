@@ -246,7 +246,7 @@ final class EngineManager: ObservableObject {
     @Published var lastError: String?
 
     @Published var selectedTab: Int = 0
-    @Published var contextLength: UInt32 = 2048
+    @Published var contextLength: UInt32 = 4096
     @Published var expertCacheMB: UInt32 = 0 // 0 = auto
     @Published var useQ8Backbone: Bool = false
 
@@ -259,7 +259,7 @@ final class EngineManager: ObservableObject {
     @Published var statusBanner = ""
     @Published var enableThinking = false
     @Published var temperature: Float = 0.7
-    @Published var maxNewTokens: UInt32 = 512
+    @Published var maxNewTokens: UInt32 = 4096
     @Published var liveHud = ""
 
     @Published var hfRepoId = "BobClawblaw/Qwen4-35B-A3B-Abliterated-v1-EXL3-2p5bpw-iOS"
@@ -566,7 +566,7 @@ final class EngineManager: ObservableObject {
             var turnPrompt: String
             if isFirstTurn {
                 let sys = ToolRuntime.systemPrompt(
-                    basePrompt: "You are Qwen4, a helpful local multimodal AI assistant running natively on Apple Silicon. Be concise, accurate, and natural.",
+                    basePrompt: "You are Qwen4, a helpful local multimodal AI assistant running natively on Apple Silicon. Be accurate, clear, and natural.",
                     toolsEnabled: useTools,
                     allowWebFetch: allowWeb
                 )
@@ -716,17 +716,29 @@ final class EngineManager: ObservableObject {
 
             voice?.flushStreamedSpeech()
 
+            let finalMemStats: TfQwen4MemoryStats? = await workQueue.run {
+                var st = TfQwen4MemoryStats()
+                return tf_qwen4_stats(h, &st) == 0 ? st : nil
+            }
+
             if assistantIdx < self.messages.count, aggGenTok > 0 {
                 let prefillTokS = aggPrefillMs > 0 ? Double(aggPromptTok) / (aggPrefillMs / 1000.0) : 0
                 let decodeTokS = aggDecodeMs > 0 ? Double(aggGenTok) / (aggDecodeMs / 1000.0) : 0
                 let totalExp = aggHits + aggMisses
                 let hitPct = totalExp > 0 ? (100.0 * Double(aggHits) / Double(totalExp)) : 100.0
+                var stopSuffix = ""
+                if let mem = finalMemStats, mem.context_capacity > 0, mem.current_pos + 1 >= mem.context_capacity {
+                    stopSuffix = " | Context full (\(mem.current_pos)/\(mem.context_capacity))"
+                } else if aggGenTok >= maxTok {
+                    stopSuffix = " | Hit max output (\(maxTok) tok)"
+                }
                 self.messages[assistantIdx].statsLine = String(
-                    format: "Prefill %u tok (%.1f tok/s) | Decode %u tok (%.1f tok/s) | Cache %.1f%% hit (%.0f ms IO) | Metal %.2f GiB",
+                    format: "Prefill %u tok (%.1f tok/s) | Decode %u tok (%.1f tok/s) | Cache %.1f%% hit (%.0f ms IO) | Metal %.2f GiB%@",
                     aggPromptTok, prefillTokS,
                     aggGenTok, decodeTokS,
                     hitPct, aggIoMs,
-                    Double(finalMetalBytes) / giB
+                    Double(finalMetalBytes) / giB,
+                    stopSuffix
                 )
             }
         }

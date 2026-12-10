@@ -103,6 +103,14 @@ struct ModelsView: View {
                         Text("8,192").tag(UInt32(8192))
                         Text("16,384").tag(UInt32(16384))
                     }
+                    Picker("Max Output Tokens", selection: $engine.maxNewTokens) {
+                        Text("512").tag(UInt32(512))
+                        Text("1,024").tag(UInt32(1024))
+                        Text("2,048").tag(UInt32(2048))
+                        Text("4,096").tag(UInt32(4096))
+                        Text("8,192").tag(UInt32(8192))
+                        Text("16,384").tag(UInt32(16384))
+                    }
                     Picker("GPU Expert Cache", selection: $engine.expertCacheMB) {
                         Text("Auto (from Jetsam headroom)").tag(UInt32(0))
                         Text("256 MiB (minimal)").tag(UInt32(256))
@@ -504,6 +512,22 @@ struct ChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Max Output Tokens", selection: $engine.maxNewTokens) {
+                            Text("512 tokens").tag(UInt32(512))
+                            Text("1,024 tokens").tag(UInt32(1024))
+                            Text("2,048 tokens").tag(UInt32(2048))
+                            Text("4,096 tokens").tag(UInt32(4096))
+                            Text("8,192 tokens").tag(UInt32(8192))
+                            Text("16,384 tokens").tag(UInt32(16384))
+                        }
+                        Divider()
+                        Toggle("Thinking Mode", isOn: $engine.enableThinking)
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .accessibilityLabel("Generation Settings")
+
                     Button {
                         if voice.isSpeaking {
                             voice.stopSpeaking()

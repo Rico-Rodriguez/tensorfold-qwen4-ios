@@ -31,7 +31,7 @@ XCODE_ARGS=(
   -project "$ROOT_DIR/app/TensorFoldQwen4.xcodeproj"
   -scheme TensorFoldQwen4
   -configuration Release
-  -destination "id=$DEVICE_ID"
+  -destination "generic/platform=iOS"
   -derivedDataPath "$ROOT_DIR/build/DerivedData"
   -allowProvisioningUpdates
 )
