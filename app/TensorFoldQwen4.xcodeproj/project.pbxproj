@@ -215,7 +215,7 @@
 					"-ltensorfold_qwen4_ios",
 					"-lobjc",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = org.bobclawblaw.tensorfold-qwen4;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ricorodriguez.tensorfold-qwen4;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = TensorFoldQwen4/BridgingHeader.h;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -246,7 +246,7 @@
 					"-ltensorfold_qwen4_ios",
 					"-lobjc",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = org.bobclawblaw.tensorfold-qwen4;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ricorodriguez.tensorfold-qwen4;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = TensorFoldQwen4/BridgingHeader.h;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
